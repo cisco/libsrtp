@@ -225,7 +225,6 @@ void srtp_protect_key_hard_limit_stays_expired(void)
     const srtp_ssrc_t ssrc = { ssrc_specific, ssrc_value };
     srtp_policy_t policy = NULL;
     srtp_t session = NULL;
-    srtp_stream_ctx_t *stream;
     uint8_t packet[64];
     srtp_hdr_t *hdr = (srtp_hdr_t *)packet;
     size_t len;
@@ -240,10 +239,9 @@ void srtp_protect_key_hard_limit_stays_expired(void)
     TEST_CHECK(srtp_policy_add_key(policy, key, SRTP_AES_128_KEY_LEN,
                                    key + SRTP_AES_128_KEY_LEN, SRTP_SALT_LEN,
                                    NULL, 0) == srtp_err_status_ok);
+    TEST_CHECK(srtp_policy_set_key_lifetime(policy, NULL, 0, 1, 0) ==
+               srtp_err_status_ok);
     TEST_CHECK(srtp_create(&session, policy) == srtp_err_status_ok);
-    stream = srtp_get_stream(session, htonl(ssrc_value));
-    TEST_ASSERT(stream != NULL);
-    stream->session_keys[0].limit->num_left = 1;
 
     memset(packet, 0, sizeof(packet));
     hdr->version = 2;
@@ -253,10 +251,14 @@ void srtp_protect_key_hard_limit_stays_expired(void)
     hdr->seq = htons(1);
     len = sizeof(packet);
     TEST_CHECK(srtp_protect(session, packet, 32, packet, &len, 0) ==
-               srtp_err_status_key_expired);
+               srtp_err_status_ok);
 
     // Then the key stays expired for the following packets
     hdr->seq = htons(2);
+    len = sizeof(packet);
+    TEST_CHECK(srtp_protect(session, packet, 32, packet, &len, 0) ==
+               srtp_err_status_key_expired);
+    hdr->seq = htons(3);
     len = sizeof(packet);
     TEST_CHECK(srtp_protect(session, packet, 32, packet, &len, 0) ==
                srtp_err_status_key_expired);
