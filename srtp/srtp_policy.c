@@ -874,6 +874,18 @@ static bool srtp_policy_services_valid(const srtp_crypto_policy_t *crypto,
     return false;
 }
 
+static bool srtp_master_key_matches_material(
+    const srtp_master_key_t *master_key,
+    const uint8_t *key,
+    size_t key_len,
+    const uint8_t *salt,
+    size_t salt_len)
+{
+    return master_key->key_len == key_len && master_key->salt_len == salt_len &&
+           srtp_octet_string_equal(master_key->key, key, key_len) &&
+           srtp_octet_string_equal(master_key->key + key_len, salt, salt_len);
+}
+
 srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
 {
     if (policy == NULL) {
@@ -1205,6 +1217,15 @@ srtp_err_status_t srtp_policy_add_key(srtp_policy_t policy,
 
     if (policy->num_master_keys >= SRTP_MAX_NUM_MASTER_KEYS) {
         return srtp_err_status_bad_param;
+    }
+
+    for (size_t i = 0; i < policy->num_master_keys; i++) {
+        if ((mki_len > 0 && srtp_octet_string_equal(
+                                policy->master_keys[i].mki_id, mki, mki_len)) ||
+            srtp_master_key_matches_material(&policy->master_keys[i], key,
+                                             key_len, salt, salt_len)) {
+            return srtp_err_status_bad_param;
+        }
     }
 
     size_t key_index = policy->num_master_keys;
