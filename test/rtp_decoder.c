@@ -219,6 +219,12 @@ int main(int argc, char *argv[])
             input_key = optarg_s;
             break;
         case 'i':
+            if (strlen(optarg_s) > sizeof(mki) * 2) {
+                fprintf(stderr,
+                        "error: mki bigger than %zu hexadecimal digits\n",
+                        sizeof(mki) * 2);
+                exit(1);
+            }
             mki_size =
                 hex_string_to_octet_string(mki, optarg_s, strlen(optarg_s)) / 2;
             break;
@@ -255,9 +261,9 @@ int main(int argc, char *argv[])
             }
             break;
         case 'f':
-            if (strlen(optarg_s) > MAX_FILTER) {
-                fprintf(stderr, "error: filter bigger than %d characters\n",
-                        MAX_FILTER);
+            if (strlen(optarg_s) >= sizeof(filter_exp)) {
+                fprintf(stderr, "error: filter bigger than %zu characters\n",
+                        sizeof(filter_exp) - 1);
                 exit(1);
             }
             fprintf(stderr, "Setting filter as %s\n", optarg_s);
@@ -297,10 +303,10 @@ int main(int argc, char *argv[])
             }
             break;
         case 'p':
-            if (strlen(optarg_s) > MAX_FILE) {
+            if (strlen(optarg_s) >= sizeof(pcap_file)) {
                 fprintf(stderr,
-                        "error: pcap file path bigger than %d characters\n",
-                        MAX_FILE);
+                        "error: pcap file path bigger than %zu characters\n",
+                        sizeof(pcap_file) - 1);
                 exit(1);
             }
             strcpy(pcap_file, optarg_s);
@@ -411,6 +417,14 @@ int main(int argc, char *argv[])
          */
         if (b64_input) {
             int pad;
+            size_t max_input_len = ((input_key_len + 2) / 3) * 4;
+            if (strlen(input_key) > max_input_len) {
+                fprintf(stderr,
+                        "error: too many characters in key/salt "
+                        "(should be %zu base64 characters, found %zu)\n",
+                        max_input_len, strlen(input_key));
+                exit(1);
+            }
             expected_len = input_key_len * 4 / 3;
             len = base64_string_to_octet_string(key, &pad, input_key,
                                                 strlen(input_key));
