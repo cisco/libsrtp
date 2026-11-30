@@ -1190,7 +1190,12 @@ srtp_err_status_t srtp_policy_add_key(srtp_policy_t policy,
         }
     }
 
-    if (key_len + salt_len > SRTP_MAX_KEY_LEN) {
+    /*
+     * key_len and salt_len are caller supplied, so their sum can wrap and
+     * leave an out of range pair looking small enough. Compare salt_len
+     * against the space the key leaves instead.
+     */
+    if (key_len > SRTP_MAX_KEY_LEN || salt_len > SRTP_MAX_KEY_LEN - key_len) {
         return srtp_err_status_bad_param;
     }
 
