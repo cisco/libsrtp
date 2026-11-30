@@ -228,9 +228,12 @@ typedef struct srtp_ctx_t_ srtp_ctx_t;
 /**
  * @brief srtp_sec_serv_t describes a set of security services.
  *
- * A srtp_sec_serv_t enumeration is used to describe the particular
- * security services that will be applied by a particular crypto
- * policy (or other mechanism).
+ * Service flags select which services to use with the algorithms provided by
+ * the profile. AES-CM/HMAC supports all four service values for RTP and
+ * requires authentication for RTCP. The null cipher with HMAC supports only
+ * @c sec_serv_auth for both. AES-GCM requires @c sec_serv_conf_and_auth for
+ * RTP and accepts @c sec_serv_auth or @c sec_serv_conf_and_auth for RTCP.
+ * The null/null test profile accepts only @c sec_serv_none for both.
  */
 typedef enum {
     sec_serv_none = 0,         /**< no services                        */
@@ -382,10 +385,16 @@ srtp_err_status_t srtp_policy_get_profile(srtp_policy_t policy,
  * @param rtcp_sec_serv RTCP security-service flags.
  *
  * The policy must already have a profile set with srtp_policy_set_profile().
+ * See @ref srtp_sec_serv_t for the supported combinations. For AES-CM/HMAC RTP,
+ * @c sec_serv_conf and @c sec_serv_none omit the HMAC tag. AES-GCM provides
+ * authentication through its AEAD tag, including when RTCP uses
+ * @c sec_serv_auth.
  *
  * @return
  *    - srtp_err_status_ok if flags were applied.
- *    - srtp_err_status_bad_param if policy is NULL or profile is unset.
+ *    - srtp_err_status_bad_param if policy is NULL, profile is unset, flags
+ *      are invalid, or either service combination is unsupported for the
+ *      profile.
  */
 srtp_err_status_t srtp_policy_set_sec_serv(srtp_policy_t policy,
                                            srtp_sec_serv_t rtp_sec_serv,
@@ -398,16 +407,14 @@ srtp_err_status_t srtp_policy_set_sec_serv(srtp_policy_t policy,
  * RFC 4771 allows the sender's ROC to be carried inside the SRTP
  * authentication tag of selected packets (those whose RTP sequence number
  * is congruent to 0 modulo the transmission rate @c roc_tx_rate, "R").
- * For a packet that carries the ROC the tag is built as
+ * In modes 1 and 2 the tag of a packet that carries the ROC is built as
  * @c TAG @c = @c ROC(4 @c octets) @c || @c MAC_tr, where @c MAC_tr is the
  * @c (auth_tag_len @c - @c 4) most significant octets of the HMAC.
  *
- * Modes 1 and 2 use the HMAC-SHA1 integrity transform and are defined only
- * for the AES-CM ciphers.  Mode 3 is the RFC 4771 NULL-MAC variant: it
- * carries only the 4-octet ROC with no MAC of its own.  Mode 3 is supported
- * here on top of AES-GCM (RFC 7714); the AEAD tag authenticates the packet
- * and the ROC occupies the SRTP authentication tag field, which RFC 7714
- * section 8.2 places at the end of the packet, after the optional MKI.
+ * Modes 1 and 2 require enabled RTP HMAC-SHA1 with a configured tag of at
+ * least five octets. Mode 3 carries a four-octet ROC with @c
+ * sec_serv_conf_and_auth on AES-GCM. The ROC follows the AEAD tag and optional
+ * MKI and is authenticated through the AEAD nonce.
  */
 typedef enum {
     srtp_rcc_mode_none = 0, /**< RCC disabled (default RFC 3711 transform). */
@@ -418,8 +425,6 @@ typedef enum {
                             /**< the RCC tag, all other packets use the     */
                             /**< default integrity transform.               */
     srtp_rcc_mode_3 = 3     /**< RFC 4771 mode 3: NULL-MAC, ROC only.        */
-                            /**< Supported with AES-GCM, where the ROC is   */
-                            /**< the last field, after the optional MKI.    */
 } srtp_rcc_mode_t;
 
 /**
@@ -463,14 +468,14 @@ srtp_err_status_t srtp_policy_get_mki_length(srtp_policy_t policy,
  *        (R == 1 carries the ROC in every packet). Ignored when rcc_mode is
  *        srtp_rcc_mode_none; must be >= 1 otherwise.
  *
- * Modes 1 and 2 are defined only for the AES-CM ciphers; mode 3 (NULL-MAC) is
- * supported only with AES-GCM. The mode must be consistent with the policy's
- * profile or srtp_create()/srtp_policy_validate() rejects it. Both peers must
- * derive the same mode and rate so they agree on the packet layout.
+ * See @ref srtp_rcc_mode_t for the supported profiles and services for each
+ * mode. srtp_policy_validate() and srtp_create() reject incompatible policies.
+ * Both peers must agree on the mode and rate to use the same packet layout.
  *
  * @return
  *    - srtp_err_status_ok if the RCC settings were applied.
- *    - srtp_err_status_bad_param if policy is NULL or the rate is invalid.
+ *    - srtp_err_status_bad_param if policy is NULL, the mode is invalid, or
+ *      the rate is zero with RCC enabled.
  */
 srtp_err_status_t srtp_policy_set_rcc_mode_tx_rate(srtp_policy_t policy,
                                                    srtp_rcc_mode_t rcc_mode,

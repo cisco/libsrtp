@@ -408,7 +408,9 @@ srtp_err_status_t create_policy_from_params(srtp_policy_t *policy,
         return status;
     }
 
-    status = srtp_policy_set_sec_serv(p, params->sec_servs, params->sec_servs);
+    /* The CLI selects RTP authentication, and SRTCP always requires it. */
+    srtp_sec_serv_t rtcp_sec_serv = params->sec_servs | sec_serv_auth;
+    status = srtp_policy_set_sec_serv(p, params->sec_servs, rtcp_sec_serv);
     if (status != srtp_err_status_ok) {
         srtp_policy_destroy(p);
         return status;

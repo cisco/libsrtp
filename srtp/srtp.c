@@ -2040,13 +2040,27 @@ static srtp_err_status_t srtp_get_session_keys_for_packet(
     return srtp_err_status_bad_mki;
 }
 
-/*
- * Locating the MKI means knowing how many octets trail it, which RFC 4771
- * makes depend on the packet: for AES-GCM only the 4-octet ROC of a mode 3
- * ROC-carrying packet (RFC 7714 section 8.2), for a mode 1 packet that does
- * not carry the ROC nothing at all (srtp_protect() appends no tag to those),
- * otherwise the full authentication tag.
- */
+static bool srtp_rtp_uses_aead(const srtp_session_keys_t *keys)
+{
+    return keys->rtp_cipher->algorithm == SRTP_AES_GCM_128 ||
+           keys->rtp_cipher->algorithm == SRTP_AES_GCM_256;
+}
+
+/* The GCM authentication tag is part of the ciphertext, before the MKI. */
+static size_t srtp_rtp_post_mki_len(const srtp_stream_ctx_t *stream,
+                                    const srtp_session_keys_t *keys,
+                                    bool rcc_carry)
+{
+    if (stream->rcc_mode == srtp_rcc_mode_3) {
+        return rcc_carry ? sizeof(uint32_t) : 0;
+    }
+    if (srtp_rtp_uses_aead(keys) || !(stream->rtp_services & sec_serv_auth) ||
+        (stream->rcc_mode == srtp_rcc_mode_1 && !rcc_carry)) {
+        return 0;
+    }
+    return srtp_auth_get_tag_length(keys->rtp_auth);
+}
+
 static srtp_err_status_t srtp_get_session_keys_for_rtp_packet(
     srtp_stream_ctx_t *stream,
     const uint8_t *hdr,
@@ -2054,23 +2068,12 @@ static srtp_err_status_t srtp_get_session_keys_for_rtp_packet(
     bool rcc_carry,
     srtp_session_keys_t **session_keys)
 {
-    size_t trailing_len;
-
     if (stream->num_master_keys == 0 || stream->session_keys == NULL) {
         return srtp_err_status_no_ctx;
     }
 
-    if (stream->session_keys[0].rtp_cipher->algorithm == SRTP_AES_GCM_128 ||
-        stream->session_keys[0].rtp_cipher->algorithm == SRTP_AES_GCM_256) {
-        trailing_len =
-            (stream->rcc_mode == srtp_rcc_mode_3 && rcc_carry) ? 4 : 0;
-    } else if (stream->rcc_mode == srtp_rcc_mode_1 && !rcc_carry) {
-        trailing_len = 0;
-    } else {
-        trailing_len =
-            srtp_auth_get_tag_length(stream->session_keys[0].rtp_auth);
-    }
-
+    size_t trailing_len =
+        srtp_rtp_post_mki_len(stream, &stream->session_keys[0], rcc_carry);
     return srtp_get_session_keys_for_packet(stream, hdr, pkt_octet_len,
                                             trailing_len, session_keys);
 }
@@ -2659,12 +2662,11 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
     ssize_t delta;            /* delta of local pkt idx and that in hdr */
     uint8_t *auth_tag = NULL; /* location of auth_tag within packet     */
     srtp_err_status_t status;
-    size_t tag_len;
+    size_t tag_len; /* octets after the MKI */
     srtp_stream_ctx_t *stream;
     size_t prefix_len;
     srtp_session_keys_t *session_keys = NULL;
-    bool rcc_carry;     /* whether this packet carries the ROC (RFC 4771) */
-    size_t rcc_tag_len; /* number of tag octets actually appended         */
+    bool rcc_carry; /* whether this packet carries the ROC (RFC 4771) */
 
     debug_print0(mod_srtp, "function srtp_protect");
 
@@ -2745,8 +2747,7 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
      * Check if this is an AEAD stream (GCM mode).  If so, then dispatch
      * the request to our AEAD handler.
      */
-    if (session_keys->rtp_cipher->algorithm == SRTP_AES_GCM_128 ||
-        session_keys->rtp_cipher->algorithm == SRTP_AES_GCM_256) {
+    if (srtp_rtp_uses_aead(session_keys)) {
         return srtp_protect_aead(ctx, stream, rtp, rtp_len, srtp, srtp_len,
                                  session_keys);
     }
@@ -2769,22 +2770,13 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
         break;
     }
 
-    /* get tag length from stream */
-    tag_len = srtp_auth_get_tag_length(session_keys->rtp_auth);
-
-    /*
-     * RFC 4771 RCC (modes 1 and 2, AES-CM only): a packet carries the ROC
-     * when its sequence number is 0 modulo R, and in mode 1 the packets that
-     * do not carry it are sent with no tag at all, so the number of appended
-     * tag octets varies per packet.
-     */
+    /* RCC carries the ROC when the RTP sequence number is 0 modulo R. */
     rcc_carry = stream->rcc_mode != srtp_rcc_mode_none &&
                 (ntohs(hdr->seq) % stream->roc_tx_rate) == 0;
-    rcc_tag_len =
-        (stream->rcc_mode == srtp_rcc_mode_1 && !rcc_carry) ? 0 : tag_len;
+    tag_len = srtp_rtp_post_mki_len(stream, session_keys, rcc_carry);
 
     /* check output length */
-    if (*srtp_len < rtp_len + stream->mki_size + rcc_tag_len) {
+    if (*srtp_len < rtp_len + stream->mki_size + tag_len) {
         return srtp_err_status_buffer_small;
     }
 
@@ -2825,7 +2817,7 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
      * pointers to the proper locations; otherwise, set auth_start to NULL
      * to indicate that no authentication is needed
      */
-    if ((stream->rtp_services & sec_serv_auth) && rcc_tag_len > 0) {
+    if ((stream->rtp_services & sec_serv_auth) && tag_len > 0) {
         auth_start = srtp;
         auth_tag = srtp + rtp_len + stream->mki_size;
     } else {
@@ -2997,7 +2989,7 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
     *srtp_len = enc_start + enc_octet_len;
 
     /* increase the packet length by the length of the auth tag */
-    *srtp_len += rcc_tag_len;
+    *srtp_len += tag_len;
 
     /* increate the packet length by the mki size if used */
     *srtp_len += stream->mki_size;
@@ -3029,7 +3021,6 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
     uint16_t seq_to_set = 0;
     bool from_template = false; /* packet matched the wildcard template   */
     bool rcc_carry;             /* packet carries the ROC (RFC 4771)      */
-    size_t rcc_tag_len;         /* number of tag octets actually present  */
     uint32_t roc_sender = 0;    /* ROC read from a ROC-carrying packet    */
 
     debug_print0(mod_srtp, "function srtp_unprotect");
@@ -3144,24 +3135,12 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
      * Check if this is an AEAD stream (GCM mode).  If so, then dispatch
      * the request to our AEAD handler.
      */
-    if (session_keys->rtp_cipher->algorithm == SRTP_AES_GCM_128 ||
-        session_keys->rtp_cipher->algorithm == SRTP_AES_GCM_256) {
+    if (srtp_rtp_uses_aead(session_keys)) {
         return srtp_unprotect_aead(ctx, stream, delta, est, srtp, srtp_len, rtp,
                                    rtp_len, session_keys, advance_packet_index);
     }
 
-    /* get tag length from stream */
-    tag_len = srtp_auth_get_tag_length(session_keys->rtp_auth);
-
-    /*
-     * RFC 4771 RCC (modes 1 and 2, AES-CM only): in mode 1 the packets that
-     * do not carry the ROC have no tag at all.  On a ROC-carrying packet the
-     * sender's ROC is the first four octets of the tag and replaces the
-     * locally estimated index, which is what lets an unsynchronized receiver
-     * (including one still using the wildcard template stream) decrypt.
-     */
-    rcc_tag_len =
-        (stream->rcc_mode == srtp_rcc_mode_1 && !rcc_carry) ? 0 : tag_len;
+    tag_len = srtp_rtp_post_mki_len(stream, session_keys, rcc_carry);
 
     if (rcc_carry) {
         if (srtp_len < octets_in_rtp_header + stream->mki_size + tag_len) {
@@ -3242,14 +3221,14 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
         return status;
     }
 
-    if (rcc_tag_len + stream->mki_size > srtp_len ||
-        enc_start > srtp_len - rcc_tag_len - stream->mki_size) {
+    if (tag_len + stream->mki_size > srtp_len ||
+        enc_start > srtp_len - tag_len - stream->mki_size) {
         return srtp_err_status_parse_err;
     }
-    enc_octet_len = srtp_len - enc_start - stream->mki_size - rcc_tag_len;
+    enc_octet_len = srtp_len - enc_start - stream->mki_size - tag_len;
 
     /* check output length */
-    if (*rtp_len < srtp_len - stream->mki_size - rcc_tag_len) {
+    if (*rtp_len < srtp_len - stream->mki_size - tag_len) {
         return srtp_err_status_buffer_small;
     }
 
@@ -3263,7 +3242,7 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
      * pointers to the proper locations; otherwise, set auth_start to NULL
      * to indicate that no authentication is needed
      */
-    if ((stream->rtp_services & sec_serv_auth) && rcc_tag_len > 0) {
+    if ((stream->rtp_services & sec_serv_auth) && tag_len > 0) {
         auth_start = srtp;
         auth_tag = srtp + srtp_len - tag_len;
     } else {
@@ -5069,16 +5048,11 @@ srtp_err_status_t stream_get_protect_trailer_length(srtp_stream_ctx_t *stream,
         session_key = &stream->session_keys[0];
     }
     if (is_rtp) {
-        *length += srtp_auth_get_tag_length(session_key->rtp_auth);
-        /*
-         * RFC 4771 mode 3 (AES-GCM): ROC-carrying packets append a 4-octet ROC
-         * as the last field, after the optional MKI (RFC 7714 section 8.2).
-         * Report the worst case so callers size their buffers for ROC-carrying
-         * packets.  Modes 1 and 2 (AES-CM) carry the ROC inside the existing
-         * HMAC tag and therefore add no extra trailer octets.
+        /* Report the largest trailer, including a ROC when the mode carries it.
          */
-        if (stream->rcc_mode == srtp_rcc_mode_3) {
-            *length += 4;
+        *length += srtp_rtp_post_mki_len(stream, session_key, true);
+        if (srtp_rtp_uses_aead(session_key)) {
+            *length += srtp_auth_get_tag_length(session_key->rtp_auth);
         }
     } else {
         *length += srtp_auth_get_tag_length(session_key->rtcp_auth);

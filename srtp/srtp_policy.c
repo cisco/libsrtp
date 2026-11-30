@@ -836,6 +836,44 @@ void srtp_policy_destroy(srtp_policy_t policy)
     srtp_crypto_free(policy);
 }
 
+/* Check the service combinations defined for the configured cipher family. */
+static bool srtp_policy_services_valid(const srtp_crypto_policy_t *crypto,
+                                       srtp_sec_serv_t services,
+                                       bool is_rtp)
+{
+    if ((unsigned int)services > (unsigned int)sec_serv_conf_and_auth) {
+        return false;
+    }
+
+    bool is_gcm = crypto->cipher_type == SRTP_AES_GCM_128 ||
+                  crypto->cipher_type == SRTP_AES_GCM_256;
+    bool is_aes_cm = crypto->cipher_type == SRTP_AES_ICM_128 ||
+                     crypto->cipher_type == SRTP_AES_ICM_192 ||
+                     crypto->cipher_type == SRTP_AES_ICM_256;
+    bool is_null = crypto->cipher_type == SRTP_NULL_CIPHER;
+    bool has_hmac = crypto->auth_type == SRTP_HMAC_SHA1;
+    bool has_null_auth = crypto->auth_type == SRTP_NULL_AUTH;
+
+    if (is_null) {
+        return has_hmac ? services == sec_serv_auth
+                        : has_null_auth && services == sec_serv_none;
+    }
+    if (is_gcm) {
+        return is_rtp ? services == sec_serv_conf_and_auth
+                      : services == sec_serv_auth ||
+                            services == sec_serv_conf_and_auth;
+    }
+    if (is_aes_cm) {
+        if (has_hmac) {
+            return is_rtp || services == sec_serv_auth ||
+                   services == sec_serv_conf_and_auth;
+        }
+        return has_null_auth && is_rtp &&
+               (services == sec_serv_none || services == sec_serv_conf);
+    }
+    return false;
+}
+
 srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
 {
     if (policy == NULL) {
@@ -843,6 +881,12 @@ srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
     }
 
     if (policy->profile == srtp_profile_reserved) {
+        return srtp_err_status_bad_param;
+    }
+
+    if (!srtp_policy_services_valid(&policy->rtp, policy->rtp.sec_serv, true) ||
+        !srtp_policy_services_valid(&policy->rtcp, policy->rtcp.sec_serv,
+                                    false)) {
         return srtp_err_status_bad_param;
     }
 
@@ -933,10 +977,7 @@ srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
     }
 
     /*
-     * RFC 4771 RCC: validate the mode against the configured cipher.  When RCC
-     * is enabled the four-octet ROC is carried inside the SRTP authentication
-     * tag, so for the HMAC modes the tag must be able to hold the ROC plus at
-     * least one MAC octet.
+     * The RFC 4771 mode must match the configured RTP transforms and services.
      */
     if (policy->rcc_mode != srtp_rcc_mode_none) {
         bool is_gcm = (policy->rtp.cipher_type == SRTP_AES_GCM_128 ||
@@ -953,23 +994,16 @@ srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
             /*
              * Modes 1 and 2 carry the ROC inside a truncated HMAC-SHA1 tag
              * (TAG = ROC || MAC_tr), so the tag must hold the 4-octet ROC plus
-             * at least one MAC octet.  They are defined only for the AES-CM
-             * ciphers with HMAC-SHA1, not for AEAD/GCM.
+             * at least one MAC octet. RTP must use HMAC-SHA1 authentication.
              */
-            if (policy->rtp.auth_tag_len < 5 || is_gcm) {
+            if (is_gcm || policy->rtp.auth_tag_len < 5 ||
+                policy->rtp.auth_type != SRTP_HMAC_SHA1 ||
+                !(policy->rtp.sec_serv & sec_serv_auth)) {
                 return srtp_err_status_bad_param;
             }
             break;
         case srtp_rcc_mode_3:
-            /*
-             * Mode 3 (RFC 4771 NULL-MAC) carries only the 4-octet ROC with no
-             * MAC of its own.  It is supported here only on top of AES-GCM
-             * (RFC 7714): the AEAD tag authenticates the packet and the ROC
-             * occupies the SRTP authentication tag field, which RFC 7714
-             * section 8.2 places after the optional MKI.  Because the carried
-             * ROC also feeds the GCM IV, any tampering with it is detected by
-             * GCM tag verification.
-             */
+            /* AES-GCM authenticates the ROC through the AEAD nonce. */
             if (!is_gcm) {
                 return srtp_err_status_bad_param;
             }
@@ -1051,6 +1085,11 @@ srtp_err_status_t srtp_policy_set_sec_serv(srtp_policy_t policy,
         return srtp_err_status_bad_param;
     }
 
+    if (!srtp_policy_services_valid(&policy->rtp, rtp_sec_serv, true) ||
+        !srtp_policy_services_valid(&policy->rtcp, rtcp_sec_serv, false)) {
+        return srtp_err_status_bad_param;
+    }
+
     policy->rtp.sec_serv = rtp_sec_serv;
     policy->rtcp.sec_serv = rtcp_sec_serv;
 
@@ -1107,8 +1146,8 @@ srtp_err_status_t srtp_policy_set_rcc_mode_tx_rate(srtp_policy_t policy,
      * The transmission rate R selects which packets carry the ROC (those
      * whose sequence number is 0 modulo R), so R == 0 is meaningless when RCC
      * is enabled; require R >= 1.  The rate is ignored when RCC is disabled.
-     * Cipher/mode consistency (AES-CM vs AES-GCM, tag length) is enforced by
-     * srtp_policy_validate() once the profile is known.
+     * srtp_policy_validate() checks compatibility with the RTP profile and
+     * services after policy configuration.
      */
     if (rcc_mode != srtp_rcc_mode_none && roc_tx_rate == 0) {
         return srtp_err_status_bad_param;
