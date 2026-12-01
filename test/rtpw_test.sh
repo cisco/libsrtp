@@ -64,7 +64,8 @@ DURATION=3
 
 key=Ky7cUDT2GnI0XKWYbXv9AYmqbcLsqzL9mvdN9t/G
 
-ARGS="-b $key -a -e 128"
+# Exercise encryption without RTP authentication. SRTCP requires authentication.
+ARGS="-b $key -e 128"
 
 # First, we run "pkill" to get rid of all existing rtpw processes.
 # This step also enables this script to clean up after itself; if this

@@ -204,9 +204,15 @@ static void srtp_policy_set_sec_serv_requires_profile(void)
     CHECK_OK(srtp_policy_add_key(policy, base_master_key,
                                  sizeof(base_master_key), base_master_salt,
                                  sizeof(base_master_salt), NULL, 0));
-    CHECK_OK(srtp_policy_set_sec_serv(policy, sec_serv_auth, sec_serv_none));
+    /* SRTCP requires authentication for the AES-CM/HMAC profile. */
+    CHECK_RETURN(srtp_policy_set_sec_serv(policy, sec_serv_auth, sec_serv_none),
+                 srtp_err_status_bad_param);
+    CHECK_RETURN(srtp_policy_set_sec_serv(policy, sec_serv_auth, sec_serv_conf),
+                 srtp_err_status_bad_param);
+    CHECK_OK(srtp_policy_set_sec_serv(policy, sec_serv_conf, sec_serv_auth));
     CHECK_OK(srtp_policy_validate(policy));
     assert_policy_creates_session(policy);
+
     srtp_policy_destroy(policy);
 }
 

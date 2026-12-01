@@ -4,10 +4,8 @@
  * Unit tests for the RFC 4771 RCC (Roll-over Counter Carrying) integrity
  * transform support added to libSRTP.
  *
- * Modes 1 and 2 use the AES-CM + HMAC-SHA1 transform and work with any crypto
- * backend.  Mode 3 (RFC 4771 NULL-MAC carried over AES-GCM, RFC 7714) requires
- * a backend that provides AES-GCM; those tests are compiled only when
- * AES-GCM is available (config.h defines HAVE_GCM).
+ * Modes 1 and 2 require an HMAC-SHA1 tag and work with any crypto backend.
+ * Mode 3 tests require a backend that provides AES-GCM.
  *
  */
 /*
@@ -265,34 +263,37 @@ static void rcc_set_mode_rejects_invalid_mode(void)
 }
 
 /*
- * Modes 1 and 2 embed the ROC inside a truncated HMAC-SHA1 tag and are defined
- * only for the AES-CM ciphers, not for AEAD/GCM.  srtp_policy_validate() must
- * accept them with an AES-CM profile and reject them with a GCM profile.  The
- * cipher/mode consistency is checked by validate() rather than by the setter
- * because the profile may be assigned after the mode.
+ * Modes 1 and 2 require a tag long enough for the ROC and a truncated
+ * HMAC-SHA1 MAC. Mode consistency is checked by validate() because the
+ * profile may be assigned after the mode.
  */
-static void rcc_validate_modes_1_2_require_aes_cm(void)
+static void rcc_validate_modes_1_2_require_hmac_tag(void)
 {
-    srtp_policy_t policy;
+    const srtp_rcc_mode_t modes[] = { srtp_rcc_mode_1, srtp_rcc_mode_2 };
 
-    create_cm_rcc_policy(&policy, srtp_rcc_mode_1, 1);
-    CHECK_OK(srtp_policy_validate(policy));
-    srtp_policy_destroy(policy);
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        srtp_policy_t policy;
 
-    create_cm_rcc_policy(&policy, srtp_rcc_mode_2, 1);
-    CHECK_OK(srtp_policy_validate(policy));
-    srtp_policy_destroy(policy);
+        create_cm_rcc_policy(&policy, modes[i], 1);
+        CHECK_OK(srtp_policy_validate(policy));
+        CHECK_OK(srtp_policy_set_sec_serv(policy, sec_serv_conf,
+                                          sec_serv_conf_and_auth));
+        CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
+
+        CHECK_OK(
+            srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_32));
+        CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
+
+        CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_null_sha1_80));
+        CHECK_OK(srtp_policy_validate(policy));
+        srtp_policy_destroy(policy);
 
 #ifdef HAVE_GCM
-    /* modes 1 and 2 are not defined for AEAD/GCM */
-    create_gcm_rcc_policy(&policy, srtp_rcc_mode_1, 1);
-    CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
-    srtp_policy_destroy(policy);
-
-    create_gcm_rcc_policy(&policy, srtp_rcc_mode_2, 1);
-    CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
-    srtp_policy_destroy(policy);
+        create_gcm_rcc_policy(&policy, modes[i], 1);
+        CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
+        srtp_policy_destroy(policy);
 #endif
+    }
 }
 
 /*
@@ -757,6 +758,30 @@ static void rcc_mode1_sender_rejects_unprotect(void)
 }
 
 #ifdef HAVE_GCM
+static void rcc_gcm_rejects_disabled_auth_service(void)
+{
+    srtp_policy_t policy;
+
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_aead_aes_128_gcm));
+    CHECK_RETURN(
+        srtp_policy_set_sec_serv(policy, sec_serv_conf, sec_serv_conf_and_auth),
+        srtp_err_status_bad_param);
+    CHECK_RETURN(
+        srtp_policy_set_sec_serv(policy, sec_serv_auth, sec_serv_conf_and_auth),
+        srtp_err_status_bad_param);
+    CHECK_RETURN(
+        srtp_policy_set_sec_serv(policy, sec_serv_none, sec_serv_conf_and_auth),
+        srtp_err_status_bad_param);
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, TEST_SSRC }));
+    CHECK_OK(srtp_policy_add_key(policy, gcm_master_key, sizeof(gcm_master_key),
+                                 gcm_master_salt, sizeof(gcm_master_salt), NULL,
+                                 0));
+    CHECK_OK(srtp_policy_validate(policy));
+    srtp_policy_destroy(policy);
+}
+
 /*
  * AES-GCM round trips (mode 3, RFC 7714 layout)
  */
@@ -1093,8 +1118,8 @@ TEST_LIST = {
     { "rcc_set_mode_rejects_zero_rate()", rcc_set_mode_rejects_zero_rate },
     { "rcc_set_mode_rejects_invalid_mode()",
       rcc_set_mode_rejects_invalid_mode },
-    { "rcc_validate_modes_1_2_require_aes_cm()",
-      rcc_validate_modes_1_2_require_aes_cm },
+    { "rcc_validate_modes_1_2_require_hmac_tag()",
+      rcc_validate_modes_1_2_require_hmac_tag },
     { "rcc_validate_mode3_requires_gcm()", rcc_validate_mode3_requires_gcm },
     { "rcc_mode2_rate1_roundtrip()", rcc_mode2_rate1_roundtrip },
     { "rcc_mode1_rate1_roundtrip()", rcc_mode1_rate1_roundtrip },
@@ -1116,6 +1141,8 @@ TEST_LIST = {
     { "rcc_mode1_sender_rejects_unprotect()",
       rcc_mode1_sender_rejects_unprotect },
 #ifdef HAVE_GCM
+    { "rcc_gcm_rejects_disabled_auth_service()",
+      rcc_gcm_rejects_disabled_auth_service },
     { "rcc_gcm_mode2_rejected_at_create()", rcc_gcm_mode2_rejected_at_create },
     { "rcc_gcm_mode3_basic_roundtrip()", rcc_gcm_mode3_basic_roundtrip },
     { "rcc_gcm_mode3_rate4()", rcc_gcm_mode3_rate4 },
