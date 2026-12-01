@@ -2,9 +2,9 @@ name: CMake CI
 
 on:
   push:
-    branches: [ 2_x_dev ]
+    branches: [ 2_x_dev, '2_*_x_throttle' ]
   pull_request:
-    branches: [ 2_x_dev ]
+    branches: [ 2_x_dev, '2_*_x_throttle' ]
   schedule:
     - cron: '20 4 * * 1'
 
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
         crypto: [internal, openssl, openssl3, nss, mbedtls, mbedtls4]
         exclude:
           - os: windows-latest
@@ -26,7 +26,7 @@ jobs:
             crypto: mbedtls
           - os: windows-latest
             crypto: mbedtls4
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             crypto: openssl3
         include:
           - crypto: internal
@@ -49,17 +49,17 @@ jobs:
 
     steps:
     - name: Setup Ubuntu NSS
-      if: matrix.os == 'ubuntu-latest' && matrix.crypto == 'nss'
+      if: matrix.os == 'ubuntu-24.04' && matrix.crypto == 'nss'
       run: |
         sudo apt-get update
         sudo apt-get install libnss3-dev
 
     - name: Setup Ubuntu MbedTLS
-      if:  matrix.os == 'ubuntu-latest' && matrix.crypto == 'mbedtls'
+      if:  matrix.os == 'ubuntu-24.04' && matrix.crypto == 'mbedtls'
       run: sudo apt-get install libmbedtls-dev
 
     - name: Setup Ubuntu MbedTLS 4
-      if:  matrix.os == 'ubuntu-latest' && matrix.crypto == 'mbedtls4'
+      if:  matrix.os == 'ubuntu-24.04' && matrix.crypto == 'mbedtls4'
       run: |
         python3 -m pip install --break-system-packages --upgrade jsonschema jinja2
         git clone https://github.com/Mbed-TLS/mbedtls.git /tmp/mbedtls4-src
