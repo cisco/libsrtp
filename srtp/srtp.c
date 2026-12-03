@@ -2288,7 +2288,7 @@ static srtp_err_status_t srtp_protect_aead(srtp_ctx_t *ctx,
 
     status = srtp_cipher_set_iv(session_keys->rtp_cipher, (uint8_t *)&iv,
                                 srtp_direction_encrypt);
-    if (!status && session_keys->rtp_xtn_hdr_cipher) {
+    if (!status && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         iv.v32[0] = 0;
         iv.v32[1] = hdr->ssrc;
         iv.v64[1] = est;
@@ -2299,7 +2299,7 @@ static srtp_err_status_t srtp_protect_aead(srtp_ctx_t *ctx,
         return srtp_err_status_cipher_fail;
     }
 
-    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher) {
+    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
          * extensions header encryption RFC 6904
          */
@@ -2568,7 +2568,7 @@ static srtp_err_status_t srtp_unprotect_aead(srtp_ctx_t *ctx,
         return status;
     }
 
-    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher) {
+    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
          * extensions header encryption RFC 6904
          */
@@ -2874,7 +2874,7 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
         iv.v64[1] = be64_to_cpu(est << 16);
         status = srtp_cipher_set_iv(session_keys->rtp_cipher, (uint8_t *)&iv,
                                     srtp_direction_encrypt);
-        if (!status && session_keys->rtp_xtn_hdr_cipher) {
+        if (!status && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
             status = srtp_cipher_set_iv(session_keys->rtp_xtn_hdr_cipher,
                                         (uint8_t *)&iv, srtp_direction_encrypt);
         }
@@ -2886,7 +2886,7 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
         iv.v64[1] = be64_to_cpu(est);
         status = srtp_cipher_set_iv(session_keys->rtp_cipher, (uint8_t *)&iv,
                                     srtp_direction_encrypt);
-        if (!status && session_keys->rtp_xtn_hdr_cipher) {
+        if (!status && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
             status = srtp_cipher_set_iv(session_keys->rtp_xtn_hdr_cipher,
                                         (uint8_t *)&iv, srtp_direction_encrypt);
         }
@@ -2915,7 +2915,7 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
         }
     }
 
-    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher) {
+    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
          * extensions header encryption RFC 6904
          */
@@ -3348,7 +3348,7 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
         break;
     }
 
-    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher) {
+    if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /* extensions header encryption RFC 6904 */
         status = srtp_process_header_encryption(
             stream, srtp_get_rtp_xtn_hdr(hdr, rtp), session_keys);
