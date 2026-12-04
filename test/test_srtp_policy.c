@@ -290,6 +290,25 @@ static void srtp_policy_add_key_oversize_fails(void)
     srtp_policy_destroy(policy);
 }
 
+static void srtp_policy_add_key_wrapping_lengths_fail(void)
+{
+    srtp_policy_t policy;
+
+    CHECK_OK(srtp_policy_create(&policy));
+
+    /* key_len + salt_len wraps to zero */
+    CHECK_RETURN(srtp_policy_add_key(policy, base_master_key, SIZE_MAX - 13,
+                                     base_master_salt, sizeof(base_master_salt),
+                                     NULL, 0),
+                 srtp_err_status_bad_param);
+    CHECK_RETURN(srtp_policy_add_key(policy, base_master_key,
+                                     sizeof(base_master_key), base_master_salt,
+                                     SIZE_MAX - 15, NULL, 0),
+                 srtp_err_status_bad_param);
+
+    srtp_policy_destroy(policy);
+}
+
 static void srtp_policy_mki_length_transitions_and_limits(void)
 {
     srtp_policy_t policy;
@@ -841,6 +860,8 @@ TEST_LIST = {
       srtp_policy_null_sha1_32_requires_128_bit_key },
     { "srtp_policy_add_key_oversize_fails()",
       srtp_policy_add_key_oversize_fails },
+    { "srtp_policy_add_key_wrapping_lengths_fail()",
+      srtp_policy_add_key_wrapping_lengths_fail },
     { "srtp_policy_mki_length_transitions_and_limits()",
       srtp_policy_mki_length_transitions_and_limits },
     { "srtp_policy_add_key_edges()", srtp_policy_add_key_edges },
