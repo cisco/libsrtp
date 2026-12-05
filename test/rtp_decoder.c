@@ -219,9 +219,10 @@ int main(int argc, char *argv[])
             input_key = optarg_s;
             break;
         case 'i':
-            if (strlen(optarg_s) > SRTP_MAX_MKI_LEN * 2) {
-                fprintf(stderr, "error: mki bigger than %d hex characters\n",
-                        SRTP_MAX_MKI_LEN * 2);
+            if (strlen(optarg_s) > sizeof(mki) * 2) {
+                fprintf(stderr,
+                        "error: mki bigger than %zu hexadecimal digits\n",
+                        sizeof(mki) * 2);
                 exit(1);
             }
             mki_size =
@@ -259,9 +260,9 @@ int main(int argc, char *argv[])
             }
             break;
         case 'f':
-            if (strlen(optarg_s) >= MAX_FILTER) {
-                fprintf(stderr, "error: filter bigger than %d characters\n",
-                        MAX_FILTER - 1);
+            if (strlen(optarg_s) >= sizeof(filter_exp)) {
+                fprintf(stderr, "error: filter bigger than %zu characters\n",
+                        sizeof(filter_exp) - 1);
                 exit(1);
             }
             fprintf(stderr, "Setting filter as %s\n", optarg_s);
@@ -300,10 +301,10 @@ int main(int argc, char *argv[])
             }
             break;
         case 'p':
-            if (strlen(optarg_s) >= MAX_FILE) {
+            if (strlen(optarg_s) >= sizeof(pcap_file)) {
                 fprintf(stderr,
-                        "error: pcap file path bigger than %d characters\n",
-                        MAX_FILE - 1);
+                        "error: pcap file path bigger than %zu characters\n",
+                        sizeof(pcap_file) - 1);
                 exit(1);
             }
             strcpy(pcap_file, optarg_s);
@@ -408,21 +409,20 @@ int main(int argc, char *argv[])
 
         size_t input_key_len = key_len + salt_len;
 
-        /* reject long input before it is decoded into key[] */
-        if (strlen(input_key) > input_key_len * 2) {
-            fprintf(stderr,
-                    "error: too many digits in key/salt "
-                    "(should be %zu hexadecimal digits, found %zu)\n",
-                    input_key_len * 2, strlen(input_key));
-            exit(1);
-        }
-
         /*
          * read key from hexadecimal or base64 on command line into an octet
          * string
          */
         if (b64_input) {
             int pad;
+            size_t max_input_len = ((input_key_len + 2) / 3) * 4;
+            if (strlen(input_key) > max_input_len) {
+                fprintf(stderr,
+                        "error: too many characters in key/salt "
+                        "(should be %zu base64 characters, found %zu)\n",
+                        max_input_len, strlen(input_key));
+                exit(1);
+            }
             expected_len = input_key_len * 4 / 3;
             len = base64_string_to_octet_string(key, &pad, input_key,
                                                 strlen(input_key));
@@ -436,6 +436,13 @@ int main(int argc, char *argv[])
                     "error: too few digits in key/salt "
                     "(should be %d digits, found %d)\n",
                     expected_len, len);
+            exit(1);
+        }
+        if (strlen(input_key) > input_key_len * 2) {
+            fprintf(stderr,
+                    "error: too many digits in key/salt "
+                    "(should be %zu hexadecimal digits, found %zu)\n",
+                    input_key_len * 2, strlen(input_key));
             exit(1);
         }
 

@@ -104,6 +104,7 @@ srtp_err_status_t srtp_validate_aes_192(void);
 #endif
 
 srtp_err_status_t srtp_test_empty_payload(void);
+srtp_err_status_t srtp_test_confidentiality_only_omits_auth_tag(void);
 
 #ifdef HAVE_GCM
 srtp_err_status_t srtp_test_empty_payload_gcm(void);
@@ -118,6 +119,8 @@ srtp_err_status_t srtp_test_rtcp_gcm_unprotect_not_in_place(void);
 #endif
 
 srtp_err_status_t srtp_test_remove_stream(void);
+
+srtp_err_status_t srtp_test_add_stream_existing_ssrc(void);
 
 srtp_err_status_t srtp_test_update(void);
 
@@ -840,6 +843,15 @@ int main(int argc, char *argv[])
             printf("failed\n");
             exit(1);
         }
+
+        printf("testing confidentiality-only SRTP omits authentication tag\n");
+        if (srtp_test_confidentiality_only_omits_auth_tag() ==
+            srtp_err_status_ok) {
+            printf("passed\n");
+        } else {
+            printf("failed\n");
+            exit(1);
+        }
 #ifdef HAVE_GCM
         printf("testing srtp_protect and srtp_unprotect against "
                "packet with empty payload (GCM)\n");
@@ -864,6 +876,14 @@ int main(int argc, char *argv[])
          */
         printf("testing srtp_stream_remove()...");
         if (srtp_test_remove_stream() == srtp_err_status_ok) {
+            printf("passed\n");
+        } else {
+            printf("failed\n");
+            exit(1);
+        }
+
+        printf("testing srtp_stream_add() with an existing SSRC...");
+        if (srtp_test_add_stream_existing_ssrc() == srtp_err_status_ok) {
             printf("passed\n");
         } else {
             printf("failed\n");
@@ -4827,6 +4847,82 @@ srtp_err_status_t srtp_test_empty_payload(void)
     return srtp_err_status_ok;
 }
 
+srtp_err_status_t srtp_test_confidentiality_only_omits_auth_tag(void)
+{
+    srtp_t srtp_snd, srtp_recv;
+    srtp_policy_t policy;
+    uint8_t *packet, *inplace_packet;
+    uint8_t output[1400];
+    size_t len, out_len, trailer_len;
+
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80));
+    CHECK_OK(srtp_policy_set_sec_serv(policy, sec_serv_conf,
+                                      sec_serv_conf_and_auth));
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, 0xcafebabe }));
+    CHECK_OK(policy_set_key(policy, test_key));
+    CHECK_OK(srtp_create(&srtp_snd, policy));
+    CHECK_OK(srtp_create(&srtp_recv, policy));
+    CHECK_OK(srtp_get_protect_trailer_length(srtp_snd, 0, &trailer_len));
+    CHECK(trailer_len == 0);
+
+    packet = create_rtp_test_packet(16, 0xcafebabe, 1, 1, false, &len, NULL);
+    CHECK(packet != NULL);
+    memset(output, 0xaa, sizeof(output));
+    out_len = sizeof(output);
+    CHECK_OK(srtp_protect(srtp_snd, packet, len, output, &out_len, 0));
+    CHECK(out_len == len);
+    CHECK_OK(call_srtp_unprotect(srtp_recv, output, &out_len));
+    CHECK(out_len == len);
+    CHECK_BUFFER_EQUAL(output, packet, len);
+
+    inplace_packet =
+        create_rtp_test_packet(16, 0xcafebabe, 2, 1, false, &len, NULL);
+    CHECK(inplace_packet != NULL);
+    out_len = len;
+    CHECK_OK(srtp_protect(srtp_snd, inplace_packet, len, inplace_packet,
+                          &out_len, 0));
+    CHECK(out_len == len);
+
+    CHECK_OK(srtp_dealloc(srtp_snd));
+    CHECK_OK(srtp_dealloc(srtp_recv));
+    srtp_policy_destroy(policy);
+    free(packet);
+    free(inplace_packet);
+
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80));
+    CHECK_OK(srtp_policy_set_sec_serv(policy, sec_serv_conf,
+                                      sec_serv_conf_and_auth));
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, 0xcafebabe }));
+    CHECK_OK(srtp_policy_use_mki(policy, TEST_MKI_ID_SIZE));
+    CHECK_OK(policy_add_keys(policy, test_keys, 1));
+    CHECK_OK(srtp_create(&srtp_snd, policy));
+    CHECK_OK(srtp_create(&srtp_recv, policy));
+    CHECK_OK(srtp_get_protect_trailer_length(srtp_snd, 0, &trailer_len));
+    CHECK(trailer_len == TEST_MKI_ID_SIZE);
+
+    packet = create_rtp_test_packet(16, 0xcafebabe, 3, 1, false, &len, NULL);
+    CHECK(packet != NULL);
+    memset(output, 0xaa, sizeof(output));
+    out_len = sizeof(output);
+    CHECK_OK(srtp_protect(srtp_snd, packet, len, output, &out_len, 0));
+    CHECK(out_len == len + TEST_MKI_ID_SIZE);
+    CHECK_BUFFER_EQUAL(output + len, test_mki_id, TEST_MKI_ID_SIZE);
+    CHECK_OK(call_srtp_unprotect(srtp_recv, output, &out_len));
+    CHECK(out_len == len);
+    CHECK_BUFFER_EQUAL(output, packet, len);
+
+    CHECK_OK(srtp_dealloc(srtp_snd));
+    CHECK_OK(srtp_dealloc(srtp_recv));
+    srtp_policy_destroy(policy);
+    free(packet);
+
+    return srtp_err_status_ok;
+}
+
 #ifdef HAVE_GCM
 srtp_err_status_t srtp_test_empty_payload_gcm(void)
 {
@@ -5192,6 +5288,38 @@ srtp_err_status_t srtp_test_update(void)
         return status;
     }
 
+    srtp_policy_destroy(policy);
+
+    return srtp_err_status_ok;
+}
+
+/*
+ * srtp_test_add_stream_existing_ssrc() verifies that srtp_stream_add()
+ * refuses a specific SSRC that already has a stream in the session, so a
+ * second policy for that SSRC cannot be accepted and then never used
+ */
+srtp_err_status_t srtp_test_add_stream_existing_ssrc(void)
+{
+    srtp_policy_t policy;
+    srtp_t session;
+
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80));
+    CHECK_OK(policy_set_key(policy, test_key));
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, 0xcafebabe }));
+
+    CHECK_OK(srtp_create(&session, policy));
+
+    /* the same SSRC with a different key is not a new stream */
+    CHECK_OK(policy_set_key(policy, test_alt_key));
+    CHECK_RETURN(srtp_stream_add(session, policy), srtp_err_status_bad_param);
+
+    /* once the existing stream is removed the SSRC can be added again */
+    CHECK_OK(srtp_stream_remove(session, 0xcafebabe));
+    CHECK_OK(srtp_stream_add(session, policy));
+
+    CHECK_OK(srtp_dealloc(session));
     srtp_policy_destroy(policy);
 
     return srtp_err_status_ok;
@@ -7028,7 +7156,6 @@ uint8_t test_mki_id[TEST_MKI_ID_SIZE] = {
 uint8_t test_mki_id_2[TEST_MKI_ID_SIZE] = {
     0xf3, 0xa1, 0x46, 0x71
 };
-// clang-format on
 
 const test_policy_t default_policy = {
     { ssrc_any_outbound, 0 }, /* SSRC */
@@ -7044,7 +7171,7 @@ const test_policy_t aes_only_policy = {
     { ssrc_any_outbound, 0 },
     srtp_profile_aes128_cm_sha1_80,
     sec_serv_conf,
-    sec_serv_conf,
+    sec_serv_conf_and_auth,
     (test_master_key_t **)test_keys,
     2,
     TEST_MKI_ID_SIZE,
@@ -7106,13 +7233,12 @@ const test_policy_t null_policy = {
     { ssrc_any_outbound, 0 },
     srtp_profile_aes256_cm_sha1_80,
     sec_serv_none,
-    sec_serv_none,
+    sec_serv_auth,
     (test_master_key_t **)test_keys,
     2,
     TEST_MKI_ID_SIZE,
 };
 
-// clang-format off
 uint8_t test_256_key[46] = {
     0xf0, 0xf0, 0x49, 0x14, 0xb5, 0x13, 0xf2, 0x76,
     0x3a, 0x1b, 0x1f, 0xa1, 0x30, 0xf1, 0x0e, 0x29,
