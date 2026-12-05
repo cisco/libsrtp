@@ -958,11 +958,6 @@ srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
         return srtp_err_status_bad_param;
     }
 
-    // Not a valid combination
-    if (policy->enc_xtn_hdr_count > 0 && policy->use_cryptex) {
-        return srtp_err_status_bad_param;
-    }
-
     /*
      * The authentication tag is written into fixed SRTP_MAX_TAG_LEN buffers on
      * the receive paths (tmp_tag in srtp_unprotect() and
