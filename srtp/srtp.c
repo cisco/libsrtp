@@ -3817,7 +3817,7 @@ static srtp_err_status_t update_template_streams(srtp_t session,
     /* initialize new template stream  */
     status = srtp_stream_init(new_stream_template, policy);
     if (status) {
-        srtp_crypto_free(new_stream_template);
+        srtp_stream_dealloc(new_stream_template, NULL);
         return status;
     }
     new_stream_template->direction = session->stream_template->direction;
@@ -3825,7 +3825,7 @@ static srtp_err_status_t update_template_streams(srtp_t session,
     /* allocate new stream list */
     status = srtp_stream_list_alloc(&new_stream_list);
     if (status) {
-        srtp_crypto_free(new_stream_template);
+        srtp_stream_dealloc(new_stream_template, NULL);
         return status;
     }
 
