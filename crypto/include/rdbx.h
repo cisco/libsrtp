@@ -135,15 +135,6 @@ srtp_err_status_t srtp_rdbx_check(const srtp_rdbx_t *rdbx, ssize_t difference);
 srtp_err_status_t srtp_rdbx_add_index(srtp_rdbx_t *rdbx, ssize_t delta);
 
 /*
- * srtp_rdbx_set_roc(rdbx, roc) initalizes the srtp_rdbx_t at the location rdbx
- * to have the rollover counter value roc.  If that value is less than
- * the current rollover counter value, then the function returns
- * srtp_err_status_replay_old; otherwise, srtp_err_status_ok is returned.
- *
- */
-srtp_err_status_t srtp_rdbx_set_roc(srtp_rdbx_t *rdbx, uint32_t roc);
-
-/*
  * srtp_rdbx_get_packet_index(rdbx) returns the value of the rollover counter
  * for
  * the srtp_rdbx_t pointed to by rdbx
