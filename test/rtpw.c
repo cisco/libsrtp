@@ -158,7 +158,7 @@ int main(int argc, char *argv[])
     uint8_t key[MAX_KEY_LEN];
     uint16_t port = 0;
     rtp_sender_t snd;
-    srtp_policy_t policy;
+    srtp_policy_t policy = NULL;
     srtp_err_status_t status;
     size_t len;
     size_t expected_len;
@@ -441,6 +441,10 @@ int main(int argc, char *argv[])
             fprintf(stderr, "error: failed to set key in policy\n");
             exit(1);
         }
+    } else {
+        fprintf(stderr,
+                "error: neither encryption or authentication were selected\n");
+        exit(1);
     }
 
     if (prog_type == sender) {

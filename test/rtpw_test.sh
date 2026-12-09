@@ -170,6 +170,18 @@ kill $sender_pid
 wait $receiver_pid 2>/dev/null
 wait $sender_pid 2>/dev/null
 
+# Without -e or -a there is no policy to create, so rtpw has to refuse the
+# run instead of handing an unset policy to srtp_create().
+echo  $0 ": starting rtpw without security services..."
+
+$RTPW $* -w /dev/null -s 127.0.0.1 $DEST_PORT
+retval=$?
+echo $retval
+if [ $retval = 0 ]; then
+    echo $0 ": error"
+    exit 253
+fi
+
 echo $0 ": done (test passed)"
 
 else 
