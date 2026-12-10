@@ -107,8 +107,8 @@ srtp_err_status_t srtp_rdb_add_index(srtp_rdb_t *rdb, uint32_t rdb_index);
  *
  * return values:
  *
- *    srtp_err_status_ok            no problem
- *    srtp_err_status_key_expired   sequence number too high
+ *    srtp_err_status_ok               no problem
+ *    srtp_err_status_pkt_idx_expired  sequence number too high
  *
  */
 srtp_err_status_t srtp_rdb_increment(srtp_rdb_t *rdb);
