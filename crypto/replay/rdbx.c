@@ -179,28 +179,6 @@ srtp_err_status_t srtp_rdbx_dealloc(srtp_rdbx_t *rdbx)
 }
 
 /*
- * srtp_rdbx_set_roc(rdbx, roc) initializes the srtp_rdbx_t at the location rdbx
- * to have the rollover counter value roc.  If that value is less than
- * the current rollover counter value, then the function returns
- * srtp_err_status_replay_old; otherwise, srtp_err_status_ok is returned.
- *
- */
-srtp_err_status_t srtp_rdbx_set_roc(srtp_rdbx_t *rdbx, uint32_t roc)
-{
-    bitvector_set_to_zero(&rdbx->bitmask);
-
-    /* make sure that we're not moving backwards */
-    if (roc < (rdbx->index >> 16)) {
-        return srtp_err_status_replay_old;
-    }
-
-    rdbx->index &= 0xffff;                /* retain lowest 16 bits */
-    rdbx->index |= ((uint64_t)roc) << 16; /* set ROC */
-
-    return srtp_err_status_ok;
-}
-
-/*
  * srtp_rdbx_get_packet_index(rdbx) returns the value of the packet index
  * for the srtp_rdbx_t pointed to by rdbx
  *
