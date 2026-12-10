@@ -153,6 +153,7 @@ srtp_err_status_t srtp_test_initial_indices(void);
 
 srtp_err_status_t srtp_test_cryptex_csrc_but_no_extension_header(void);
 srtp_err_status_t srtp_test_cryptex_disable(void);
+srtp_err_status_t srtp_test_cryptex_and_enc_xtn_hdr(void);
 srtp_err_status_t srtp_test_cryptex_not_in_place_distinct_buffer(void);
 
 srtp_err_status_t srtp_test_missing_session_keys(void);
@@ -1021,6 +1022,14 @@ int main(int argc, char *argv[])
 
         printf("testing cryptex_disable()...");
         if (srtp_test_cryptex_disable() == srtp_err_status_ok) {
+            printf("passed\n");
+        } else {
+            printf("failed\n");
+            exit(1);
+        }
+
+        printf("testing cryptex_and_enc_xtn_hdr()...");
+        if (srtp_test_cryptex_and_enc_xtn_hdr() == srtp_err_status_ok) {
             printf("passed\n");
         } else {
             printf("failed\n");
@@ -3629,6 +3638,127 @@ srtp_err_status_t srtp_test_cryptex_disable(void)
     CHECK_OK(srtp_dealloc(srtp_snd));
     CHECK_OK(srtp_dealloc(srtp_recv));
     srtp_policy_destroy(policy);
+
+    return srtp_err_status_ok;
+}
+
+static srtp_err_status_t create_cryptex_enc_xtn_hdr_session(
+    srtp_t *session,
+    srtp_profile_t profile,
+    const uint8_t *key,
+    bool cryptex,
+    bool enc_xtn_hdr)
+{
+    srtp_policy_t policy;
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, profile));
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, 0xcafebabe }));
+    CHECK_OK(policy_set_key(policy, key));
+    CHECK_OK(srtp_policy_set_cryptex(policy, cryptex));
+    if (enc_xtn_hdr) {
+        CHECK_OK(srtp_policy_add_enc_hdr_xtnd_id(policy, 1));
+    }
+    CHECK_OK(srtp_create(session, policy));
+    srtp_policy_destroy(policy);
+    return srtp_err_status_ok;
+}
+
+srtp_err_status_t srtp_test_cryptex_and_enc_xtn_hdr(void)
+{
+    // clang-format off
+    /* The CSRC looks like a header extension with an oversized length. */
+    const char *ref_csrc =
+        "910f1238"
+        "decafbad"
+        "cafebabe"
+        "bedeffff"
+        "bede0001"
+        "11abcd00"
+        "abababab"
+        "abababab"
+        "abababab"
+        "abababab";
+    /* AEAD with CSRCs is not supported with distinct buffers. */
+    const char *ref_no_csrc =
+        "900f1238"
+        "decafbad"
+        "cafebabe"
+        "bede0001"
+        "11abcd00"
+        "abababab"
+        "abababab"
+        "abababab"
+        "abababab";
+    // clang-format on
+    const char *ref = use_srtp_not_in_place_io_api ? ref_no_csrc : ref_csrc;
+    const struct {
+        srtp_profile_t profile;
+        const uint8_t *key;
+    } profiles[] = {
+        { srtp_profile_aes128_cm_sha1_80, test_key },
+#ifdef HAVE_GCM
+        { srtp_profile_aead_aes_128_gcm, test_key_gcm },
+#endif
+    };
+
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
+        srtp_t snd_both, snd_cryptex, snd_enc, recv_both, recv_cryptex;
+        CHECK_OK(create_cryptex_enc_xtn_hdr_session(
+            &snd_both, profiles[i].profile, profiles[i].key, true, true));
+        CHECK_OK(create_cryptex_enc_xtn_hdr_session(
+            &snd_cryptex, profiles[i].profile, profiles[i].key, true, false));
+        CHECK_OK(create_cryptex_enc_xtn_hdr_session(
+            &snd_enc, profiles[i].profile, profiles[i].key, false, true));
+        CHECK_OK(create_cryptex_enc_xtn_hdr_session(
+            &recv_both, profiles[i].profile, profiles[i].key, true, true));
+        CHECK_OK(create_cryptex_enc_xtn_hdr_session(
+            &recv_cryptex, profiles[i].profile, profiles[i].key, true, false));
+
+        uint8_t reference[1400];
+        size_t ref_len =
+            hex_string_to_octet_string(reference, ref, sizeof(reference)) / 2;
+        uint8_t packet[1400];
+        size_t len;
+        /* First extension element's data. */
+        size_t xtn_data = 12 + 4 * (reference[0] & 0x0f) + 5;
+
+        /* Cryptex packet on a stream with both. */
+        memcpy(packet, reference, ref_len);
+        len = ref_len;
+        CHECK_OK(call_srtp_protect(snd_cryptex, packet, &len, 0));
+        CHECK(get_xtn_profile(packet) == 0xc0de);
+        CHECK_OK(call_srtp_unprotect(recv_both, packet, &len));
+        CHECK(len == ref_len);
+        CHECK_BUFFER_EQUAL(packet, reference, len);
+
+        /* RFC 6904 packet on a stream with both. */
+        reference[3] = 0x39;
+        memcpy(packet, reference, ref_len);
+        len = ref_len;
+        CHECK_OK(call_srtp_protect(snd_enc, packet, &len, 0));
+        CHECK(get_xtn_profile(packet) == 0xbede);
+        CHECK(memcmp(packet + xtn_data, reference + xtn_data, 2) != 0);
+        CHECK_OK(call_srtp_unprotect(recv_both, packet, &len));
+        CHECK(len == ref_len);
+        CHECK_BUFFER_EQUAL(packet, reference, len);
+
+        /* A sender with both uses cryptex only. */
+        reference[3] = 0x3a;
+        memcpy(packet, reference, ref_len);
+        len = ref_len;
+        CHECK_OK(call_srtp_protect(snd_both, packet, &len, 0));
+        CHECK(get_xtn_profile(packet) == 0xc0de);
+        CHECK_OK(call_srtp_unprotect(recv_cryptex, packet, &len));
+        CHECK(len == ref_len);
+        CHECK_BUFFER_EQUAL(packet, reference, len);
+
+        CHECK_OK(srtp_dealloc(snd_both));
+        CHECK_OK(srtp_dealloc(snd_cryptex));
+        CHECK_OK(srtp_dealloc(snd_enc));
+        CHECK_OK(srtp_dealloc(recv_both));
+        CHECK_OK(srtp_dealloc(recv_cryptex));
+    }
 
     return srtp_err_status_ok;
 }

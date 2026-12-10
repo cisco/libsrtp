@@ -639,8 +639,9 @@ srtp_err_status_t srtp_policy_set_cryptex(srtp_policy_t policy,
  *
  * Duplicate IDs are rejected.
  * The number of configured IDs must be < SRTP_MAX_NUM_ENC_HDR_XTND_IDS.
- * Policies with both cryptex and encrypted header extensions are rejected by
- * srtp_policy_validate().
+ * If cryptex is enabled as well, RFC 6904 is skipped for packets that use
+ * cryptex. srtp_policy_validate() rejects this combination for
+ * ssrc_any_outbound.
  *
  * @return
  *    - srtp_err_status_ok if ID was added.
@@ -677,9 +678,9 @@ void srtp_policy_destroy(srtp_policy_t policy);
  * @param policy policy handle.
  *
  * Validation checks include profile, SSRC selector, key/MKI consistency,
- * key count, profile key/salt lengths, replay-window constraints, and invalid
- * cryptex/encrypted-header-extension combinations. The null/null profile is
- * valid without keys and invalid with configured keys or MKI.
+ * key count, profile key/salt lengths, replay-window constraints, and cryptex
+ * with encrypted header extensions for ssrc_any_outbound. The null/null
+ * profile is valid without keys and invalid with configured keys or MKI.
  *
  * @return
  *    - srtp_err_status_ok if policy is valid.
