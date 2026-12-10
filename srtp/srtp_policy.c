@@ -958,8 +958,8 @@ srtp_err_status_t srtp_policy_validate(srtp_policy_t policy)
         return srtp_err_status_bad_param;
     }
 
-    // Not a valid combination
-    if (policy->enc_xtn_hdr_count > 0 && policy->use_cryptex) {
+    if (policy->ssrc.type == ssrc_any_outbound && policy->use_cryptex &&
+        policy->enc_xtn_hdr_count > 0) {
         return srtp_err_status_bad_param;
     }
 

@@ -539,7 +539,7 @@ static void srtp_policy_set_cryptex_values_ok(void)
     srtp_policy_destroy(policy);
 }
 
-static void srtp_policy_cryptex_and_enc_hdr_xtnd_ids_invalid(void)
+static void srtp_policy_cryptex_and_enc_hdr_xtnd_ids_inbound_only(void)
 {
     srtp_policy_t policy;
     uint8_t hdr_id = 1;
@@ -548,6 +548,9 @@ static void srtp_policy_cryptex_and_enc_hdr_xtnd_ids_invalid(void)
     CHECK_OK(srtp_policy_set_cryptex(policy, true));
     CHECK_OK(srtp_policy_add_enc_hdr_xtnd_id(policy, hdr_id));
     CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
+    CHECK_OK(
+        srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_any_inbound, 0 }));
+    CHECK_OK(srtp_policy_validate(policy));
 
     srtp_policy_destroy(policy);
 }
@@ -623,14 +626,16 @@ static void srtp_policy_null_null_after_key_rejected(void)
     srtp_policy_destroy(policy);
 }
 
-static void srtp_policy_null_null_no_key_cryptex_enc_hdr_rejected(void)
+static void srtp_policy_null_null_no_key_cryptex_enc_hdr_valid(void)
 {
     srtp_policy_t policy;
 
     create_null_null_policy(&policy);
+    CHECK_OK(
+        srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_any_inbound, 0 }));
     CHECK_OK(srtp_policy_set_cryptex(policy, true));
     CHECK_OK(srtp_policy_add_enc_hdr_xtnd_id(policy, 1));
-    CHECK_RETURN(srtp_policy_validate(policy), srtp_err_status_bad_param);
+    CHECK_OK(srtp_policy_validate(policy));
 
     srtp_policy_destroy(policy);
 }
@@ -880,8 +885,8 @@ TEST_LIST = {
       srtp_policy_set_allow_repeat_tx_values_ok },
     { "srtp_policy_set_cryptex_values_ok()",
       srtp_policy_set_cryptex_values_ok },
-    { "srtp_policy_cryptex_and_enc_hdr_xtnd_ids_invalid()",
-      srtp_policy_cryptex_and_enc_hdr_xtnd_ids_invalid },
+    { "srtp_policy_cryptex_and_enc_hdr_xtnd_ids_inbound_only()",
+      srtp_policy_cryptex_and_enc_hdr_xtnd_ids_inbound_only },
     { "srtp_policy_enc_hdr_xtnd_ids_add_remove_boundaries()",
       srtp_policy_enc_hdr_xtnd_ids_add_remove_boundaries },
     { "srtp_policy_null_null_no_key_valid()",
@@ -890,8 +895,8 @@ TEST_LIST = {
       srtp_policy_null_null_with_key_rejected },
     { "srtp_policy_null_null_after_key_rejected()",
       srtp_policy_null_null_after_key_rejected },
-    { "srtp_policy_null_null_no_key_cryptex_enc_hdr_rejected()",
-      srtp_policy_null_null_no_key_cryptex_enc_hdr_rejected },
+    { "srtp_policy_null_null_no_key_cryptex_enc_hdr_valid()",
+      srtp_policy_null_null_no_key_cryptex_enc_hdr_valid },
     { "srtp_policy_null_null_no_key_mki_rejected()",
       srtp_policy_null_null_no_key_mki_rejected },
     { "srtp_profile_supported_matches_create()",
