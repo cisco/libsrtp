@@ -334,8 +334,21 @@ size_t base64_string_to_octet_string(uint8_t *out,
     size_t i = 0;
     size_t j = 0;
 
+    *pad = 0;
+
     if (len % 4 != 0) {
         return 0;
+    }
+
+    /*
+     * strchr() in base64_block_to_octet_triple() also matches the string
+     * terminator, so a terminator among the first len characters is taken for
+     * a sextet and the block after it is read past the end of in.
+     */
+    for (size_t n = 0; n < len; n++) {
+        if (in[n] == '\0') {
+            return 0;
+        }
     }
 
     while (i < len && j == 0) {
