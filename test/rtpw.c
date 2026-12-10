@@ -442,9 +442,27 @@ int main(int argc, char *argv[])
             exit(1);
         }
     } else {
-        fprintf(stderr,
-                "error: neither encryption or authentication were selected\n");
-        exit(1);
+        /*
+         * No security services were requested. The null cipher and null
+         * authentication leave the packets as ordinary RTP.
+         */
+        if (srtp_policy_create(&policy) != srtp_err_status_ok) {
+            fprintf(stderr, "error: failed to create policy\n");
+            exit(1);
+        }
+        if (srtp_policy_set_profile(policy, srtp_profile_null_null) !=
+            srtp_err_status_ok) {
+            fprintf(stderr, "error: failed to set profile in policy\n");
+            srtp_policy_destroy(policy);
+            exit(1);
+        }
+        if (srtp_policy_set_ssrc(policy,
+                                 (srtp_ssrc_t){ ssrc_specific, ssrc }) !=
+            srtp_err_status_ok) {
+            fprintf(stderr, "error: failed to set SSRC in policy\n");
+            srtp_policy_destroy(policy);
+            exit(1);
+        }
     }
 
     if (prog_type == sender) {
