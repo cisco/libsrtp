@@ -1845,90 +1845,79 @@ static srtp_err_status_t srtp_process_header_encryption(
     srtp_hdr_xtnd_t *xtn_hdr,
     srtp_session_keys_t *session_keys)
 {
-    srtp_err_status_t status;
     uint8_t keystream[257]; /* Maximum 2 bytes header + 255 bytes data. */
-    size_t keystream_pos;
     uint8_t *xtn_hdr_data = ((uint8_t *)xtn_hdr) + octets_in_rtp_xtn_hdr;
-    uint8_t *xtn_hdr_end =
+    const uint8_t *xtn_hdr_end =
         xtn_hdr_data + (ntohs(xtn_hdr->length) * sizeof(uint32_t));
+    const uint8_t *keystream_cursor = xtn_hdr_data;
+    uint16_t profile = ntohs(xtn_hdr->profile_specific);
+    size_t header_len;
 
-    if (ntohs(xtn_hdr->profile_specific) == xtn_hdr_one_byte_profile) {
-        /* RFC 5285, section 4.2. One-Byte Header */
-        while (xtn_hdr_data < xtn_hdr_end) {
-            uint8_t xid = (*xtn_hdr_data & 0xf0) >> 4;
-            size_t xlen = (*xtn_hdr_data & 0x0f) + 1;
-            size_t xlen_with_header = 1 + xlen;
+    if (profile == xtn_hdr_one_byte_profile) {
+        header_len = 1;
+    } else if ((profile & 0xfff0) == xtn_hdr_two_byte_profile) {
+        header_len = 2;
+    } else {
+        return srtp_err_status_parse_err;
+    }
+
+    while (xtn_hdr_data < xtn_hdr_end) {
+        uint8_t first_byte = *xtn_hdr_data;
+        uint8_t id;
+        size_t data_len;
+
+        /* Each padding byte is zero in both formats (RFC 8285, 4.1.2). */
+        if (first_byte == 0) {
             xtn_hdr_data++;
+            continue;
+        }
 
-            if (xtn_hdr_data + xlen > xtn_hdr_end) {
-                return srtp_err_status_parse_err;
-            }
-
-            if (xid == 15) {
-                /* found header 15, stop further processing */
+        if (header_len == 1) {
+            id = first_byte >> 4;
+            /* ID 0 with a nonzero length and reserved ID 15 end parsing. */
+            if (id == 0 || id == 15) {
                 break;
             }
-
-            status = srtp_cipher_output(session_keys->rtp_xtn_hdr_cipher,
-                                        keystream, &xlen_with_header);
-            if (status) {
-                return srtp_err_status_cipher_fail;
-            }
-
-            if (srtp_protect_extension_header(stream, xid)) {
-                keystream_pos = 1;
-                while (xlen > 0) {
-                    *xtn_hdr_data ^= keystream[keystream_pos++];
-                    xtn_hdr_data++;
-                    xlen--;
-                }
-            } else {
-                xtn_hdr_data += xlen;
-            }
-
-            /* skip padding bytes */
-            while (xtn_hdr_data < xtn_hdr_end && *xtn_hdr_data == 0) {
-                xtn_hdr_data++;
-            }
-        }
-    } else if ((ntohs(xtn_hdr->profile_specific) & 0xfff0) ==
-               xtn_hdr_two_byte_profile) {
-        /* RFC 5285, section 4.3. Two-Byte Header */
-        while (xtn_hdr_data + 1 < xtn_hdr_end) {
-            uint8_t xid = *xtn_hdr_data;
-            size_t xlen = *(xtn_hdr_data + 1);
-            size_t xlen_with_header = 2 + xlen;
-            xtn_hdr_data += 2;
-
-            if (xtn_hdr_data + xlen > xtn_hdr_end) {
+            data_len = (first_byte & 0x0f) + 1;
+        } else {
+            if ((size_t)(xtn_hdr_end - xtn_hdr_data) < header_len) {
                 return srtp_err_status_parse_err;
             }
+            id = first_byte;
+            data_len = xtn_hdr_data[1];
+        }
+        xtn_hdr_data += header_len;
+        if (data_len > (size_t)(xtn_hdr_end - xtn_hdr_data)) {
+            return srtp_err_status_parse_err;
+        }
 
-            status = srtp_cipher_output(session_keys->rtp_xtn_hdr_cipher,
-                                        keystream, &xlen_with_header);
-            if (status) {
+        if (data_len > 0 && srtp_protect_extension_header(stream, id)) {
+            /* Clear octets still occupy keystream positions (RFC 6904). */
+            size_t skip = (size_t)(xtn_hdr_data - keystream_cursor);
+            while (skip > sizeof(keystream) - data_len) {
+                size_t discard_len =
+                    skip < sizeof(keystream) ? skip : sizeof(keystream);
+                size_t discarded = discard_len;
+                srtp_err_status_t status = srtp_cipher_output(
+                    session_keys->rtp_xtn_hdr_cipher, keystream, &discarded);
+                if (status || discarded != discard_len) {
+                    return srtp_err_status_cipher_fail;
+                }
+                skip -= discard_len;
+            }
+
+            size_t output_len = skip + data_len;
+            srtp_err_status_t status = srtp_cipher_output(
+                session_keys->rtp_xtn_hdr_cipher, keystream, &output_len);
+            if (status || output_len != skip + data_len) {
                 return srtp_err_status_cipher_fail;
             }
-
-            if (xlen > 0 && srtp_protect_extension_header(stream, xid)) {
-                keystream_pos = 2;
-                while (xlen > 0) {
-                    *xtn_hdr_data ^= keystream[keystream_pos++];
-                    xtn_hdr_data++;
-                    xlen--;
-                }
-            } else {
-                xtn_hdr_data += xlen;
+            for (size_t i = 0; i < data_len; i++) {
+                xtn_hdr_data[i] ^= keystream[skip + i];
             }
-
-            /* skip padding bytes. */
-            while (xtn_hdr_data < xtn_hdr_end && *xtn_hdr_data == 0) {
-                xtn_hdr_data++;
-            }
+            keystream_cursor = xtn_hdr_data + data_len;
         }
-    } else {
-        /* unsupported extension header format. */
-        return srtp_err_status_parse_err;
+        xtn_hdr_data += data_len;
     }
 
     return srtp_err_status_ok;
