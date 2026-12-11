@@ -1357,6 +1357,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     stat = srtp_kdf_generate(&kdf, label_rtp_encryption, tmp_key,
                              rtp_base_key_len);
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1375,6 +1376,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
         stat = srtp_kdf_generate(&kdf, label_rtp_salt,
                                  tmp_key + rtp_base_key_len, rtp_salt_len);
         if (stat) {
+            srtp_kdf_clear(&kdf);
             /* zeroize temp buffer */
             octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
             return srtp_err_status_init_fail;
@@ -1391,6 +1393,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     /* initialize cipher */
     stat = srtp_cipher_init(session_keys->rtp_cipher, tmp_key);
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1429,6 +1432,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
                     rtp_xtn_hdr_salt_len = rtp_salt_len;
                     break;
                 default:
+                    srtp_kdf_clear(&kdf);
                     /* zeroize temp buffer */
                     octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
                     return srtp_err_status_bad_param;
@@ -1449,6 +1453,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
 #endif
             octet_string_set_to_zero(tmp_xtn_hdr_key, MAX_SRTP_KEY_LEN);
             if (stat) {
+                srtp_kdf_clear(&kdf);
                 /* zeroize temp buffer */
                 octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
                 return srtp_err_status_init_fail;
@@ -1464,6 +1469,10 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
         stat = srtp_kdf_generate(xtn_hdr_kdf, label_rtp_header_encryption,
                                  tmp_key, rtp_xtn_hdr_base_key_len);
         if (stat) {
+            if (xtn_hdr_kdf != &kdf) {
+                srtp_kdf_clear(xtn_hdr_kdf);
+            }
+            srtp_kdf_clear(&kdf);
             /* zeroize temp buffer */
             octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
             return srtp_err_status_init_fail;
@@ -1485,6 +1494,10 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
                                      tmp_key + rtp_xtn_hdr_base_key_len,
                                      rtp_xtn_hdr_salt_len);
             if (stat) {
+                if (xtn_hdr_kdf != &kdf) {
+                    srtp_kdf_clear(xtn_hdr_kdf);
+                }
+                srtp_kdf_clear(&kdf);
                 /* zeroize temp buffer */
                 octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
                 return srtp_err_status_init_fail;
@@ -1500,6 +1513,10 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
         /* initialize extensions header cipher */
         stat = srtp_cipher_init(session_keys->rtp_xtn_hdr_cipher, tmp_key);
         if (stat) {
+            if (xtn_hdr_kdf != &kdf) {
+                srtp_kdf_clear(xtn_hdr_kdf);
+            }
+            srtp_kdf_clear(&kdf);
             /* zeroize temp buffer */
             octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
             return srtp_err_status_init_fail;
@@ -1509,6 +1526,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
             /* release memory for custom header extension encryption kdf */
             stat = srtp_kdf_clear(xtn_hdr_kdf);
             if (stat) {
+                srtp_kdf_clear(&kdf);
                 /* zeroize temp buffer */
                 octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
                 return srtp_err_status_init_fail;
@@ -1520,6 +1538,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     stat = srtp_kdf_generate(&kdf, label_rtp_msg_auth, tmp_key,
                              srtp_auth_get_key_length(session_keys->rtp_auth));
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1531,6 +1550,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     /* initialize auth function */
     stat = srtp_auth_init(session_keys->rtp_auth, tmp_key);
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1549,6 +1569,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     stat = srtp_kdf_generate(&kdf, label_rtcp_encryption, tmp_key,
                              rtcp_base_key_len);
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1565,6 +1586,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
         stat = srtp_kdf_generate(&kdf, label_rtcp_salt,
                                  tmp_key + rtcp_base_key_len, rtcp_salt_len);
         if (stat) {
+            srtp_kdf_clear(&kdf);
             /* zeroize temp buffer */
             octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
             return srtp_err_status_init_fail;
@@ -1583,6 +1605,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     /* initialize cipher */
     stat = srtp_cipher_init(session_keys->rtcp_cipher, tmp_key);
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1592,6 +1615,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     stat = srtp_kdf_generate(&kdf, label_rtcp_msg_auth, tmp_key,
                              srtp_auth_get_key_length(session_keys->rtcp_auth));
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
@@ -1605,6 +1629,7 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     /* initialize auth function */
     stat = srtp_auth_init(session_keys->rtcp_auth, tmp_key);
     if (stat) {
+        srtp_kdf_clear(&kdf);
         /* zeroize temp buffer */
         octet_string_set_to_zero(tmp_key, MAX_SRTP_KEY_LEN);
         return srtp_err_status_init_fail;
