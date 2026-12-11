@@ -158,7 +158,7 @@ int main(int argc, char *argv[])
     uint8_t key[MAX_KEY_LEN];
     uint16_t port = 0;
     rtp_sender_t snd;
-    srtp_policy_t policy;
+    srtp_policy_t policy = NULL;
     srtp_err_status_t status;
     size_t len;
     size_t expected_len;
@@ -439,6 +439,28 @@ int main(int argc, char *argv[])
         if (srtp_policy_add_key(policy, key, key_len, key + key_len, salt_len,
                                 NULL, 0) != srtp_err_status_ok) {
             fprintf(stderr, "error: failed to set key in policy\n");
+            exit(1);
+        }
+    } else {
+        /*
+         * No security services were requested. The null cipher and null
+         * authentication leave the packets as ordinary RTP.
+         */
+        if (srtp_policy_create(&policy) != srtp_err_status_ok) {
+            fprintf(stderr, "error: failed to create policy\n");
+            exit(1);
+        }
+        if (srtp_policy_set_profile(policy, srtp_profile_null_null) !=
+            srtp_err_status_ok) {
+            fprintf(stderr, "error: failed to set profile in policy\n");
+            srtp_policy_destroy(policy);
+            exit(1);
+        }
+        if (srtp_policy_set_ssrc(policy,
+                                 (srtp_ssrc_t){ ssrc_specific, ssrc }) !=
+            srtp_err_status_ok) {
+            fprintf(stderr, "error: failed to set SSRC in policy\n");
+            srtp_policy_destroy(policy);
             exit(1);
         }
     }

@@ -170,6 +170,65 @@ kill $sender_pid
 wait $receiver_pid 2>/dev/null
 wait $sender_pid 2>/dev/null
 
+# Neither -e nor -a selects the null profile. A word must arrive as RTP.
+echo $0 ": starting unkeyed rtpw receiver process..."
+
+recv_out=$(mktemp)
+$RTPW $* -r 0.0.0.0 $DEST_PORT > "$recv_out" 2>&1 &
+
+receiver_pid=$!
+
+echo $0 ": receiver PID = $receiver_pid"
+
+sleep 1
+
+ps -e | grep -q $receiver_pid
+retval=$?
+echo $retval
+if [ $retval != 0 ]; then
+    echo $0 ": error"
+    rm -f "$recv_out"
+    exit 254
+fi
+
+echo $0 ": starting unkeyed rtpw sender process..."
+
+$RTPW $* -s 127.0.0.1 $DEST_PORT &
+
+sender_pid=$!
+
+echo $0 ": sender PID = $sender_pid"
+
+ps -e | grep -q $sender_pid
+retval=$?
+echo $retval
+if [ $retval != 0 ]; then
+    echo $0 ": error"
+    kill $receiver_pid 2>/dev/null
+    wait $receiver_pid 2>/dev/null
+    rm -f "$recv_out"
+    exit 255
+fi
+
+sleep $DURATION
+
+kill $receiver_pid
+kill $sender_pid
+
+wait $receiver_pid 2>/dev/null
+wait $sender_pid 2>/dev/null
+
+grep -q "word: abducing" "$recv_out"
+retval=$?
+echo $retval
+if [ $retval != 0 ]; then
+    echo $0 ": error"
+    cat "$recv_out"
+    rm -f "$recv_out"
+    exit 253
+fi
+rm -f "$recv_out"
+
 echo $0 ": done (test passed)"
 
 else 
