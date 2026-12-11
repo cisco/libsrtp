@@ -2093,7 +2093,7 @@ static srtp_err_status_t srtp_protect_aead(srtp_ctx_t *ctx,
 
     status = srtp_cipher_set_iv(session_keys->rtp_cipher, (uint8_t *)&iv,
                                 srtp_direction_encrypt);
-    if (!status && session_keys->rtp_xtn_hdr_cipher) {
+    if (!status && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         iv.v32[0] = 0;
         iv.v32[1] = hdr->ssrc;
         iv.v64[1] = est;
@@ -2104,7 +2104,7 @@ static srtp_err_status_t srtp_protect_aead(srtp_ctx_t *ctx,
         return srtp_err_status_cipher_fail;
     }
 
-    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher) {
+    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
          * extensions header encryption RFC 6904
          */
@@ -2303,18 +2303,7 @@ static srtp_err_status_t srtp_unprotect_aead(srtp_ctx_t *ctx,
         return status;
     }
 
-    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher) {
-        /*
-         * cryptex (RFC 9335) and RFC 6904 header extension encryption are
-         * not used together. After srtp_cryptex_unprotect() the extension
-         * header no longer follows the CSRC list: the pointer used below
-         * addresses the last CSRC, which the sender chose, and the element
-         * walk in srtp_process_header_encryption() is not bounded by the
-         * packet. Fail as the non-AEAD path and the CC == 0 case already do.
-         */
-        if (cryptex_inuse) {
-            return srtp_err_status_parse_err;
-        }
+    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
          * extensions header encryption RFC 6904
          */
@@ -2627,7 +2616,7 @@ srtp_err_status_t srtp_protect_mki(srtp_ctx_t *ctx,
 #endif
         status = srtp_cipher_set_iv(session_keys->rtp_cipher, (uint8_t *)&iv,
                                     srtp_direction_encrypt);
-        if (!status && session_keys->rtp_xtn_hdr_cipher) {
+        if (!status && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
             status = srtp_cipher_set_iv(session_keys->rtp_xtn_hdr_cipher,
                                         (uint8_t *)&iv, srtp_direction_encrypt);
         }
@@ -2644,7 +2633,7 @@ srtp_err_status_t srtp_protect_mki(srtp_ctx_t *ctx,
         iv.v64[1] = be64_to_cpu(est);
         status = srtp_cipher_set_iv(session_keys->rtp_cipher, (uint8_t *)&iv,
                                     srtp_direction_encrypt);
-        if (!status && session_keys->rtp_xtn_hdr_cipher) {
+        if (!status && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
             status = srtp_cipher_set_iv(session_keys->rtp_xtn_hdr_cipher,
                                         (uint8_t *)&iv, srtp_direction_encrypt);
         }
@@ -2676,7 +2665,7 @@ srtp_err_status_t srtp_protect_mki(srtp_ctx_t *ctx,
         }
     }
 
-    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher) {
+    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
          * extensions header encryption RFC 6904
          */
@@ -3032,7 +3021,7 @@ srtp_err_status_t srtp_unprotect_mki(srtp_ctx_t *ctx,
         break;
     }
 
-    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher) {
+    if (xtn_hdr && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /* extensions header encryption RFC 6904 */
         status = srtp_process_header_encryption(stream, xtn_hdr, session_keys);
         if (status) {
@@ -5170,9 +5159,6 @@ srtp_err_status_t srtp_set_stream_use_cryptex(srtp_t session,
         if (stream == NULL) {
             return srtp_err_status_bad_param;
         }
-        if (enable && stream->enc_xtn_hdr_count > 0) {
-            return srtp_err_status_bad_param;
-        }
         stream->use_cryptex = enable != 0;
         break;
     case ssrc_any_inbound:
@@ -5182,7 +5168,8 @@ srtp_err_status_t srtp_set_stream_use_cryptex(srtp_t session,
         if (session->stream_template == NULL) {
             return srtp_err_status_bad_param;
         }
-        if (enable && session->stream_template->enc_xtn_hdr_count > 0) {
+        if (enable && ssrc->type == ssrc_any_outbound &&
+            session->stream_template->enc_xtn_hdr_count > 0) {
             return srtp_err_status_bad_param;
         }
         session->stream_template->use_cryptex = enable != 0;
