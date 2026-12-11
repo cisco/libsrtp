@@ -133,7 +133,7 @@ srtp_err_status_t srtp_rdb_increment(srtp_rdb_t *rdb)
         return srtp_err_status_ok;
     }
     if (rdb->window_start >= 0x7fffffff) {
-        return srtp_err_status_key_expired;
+        return srtp_err_status_pkt_idx_expired;
     }
     ++rdb->window_start;
     return srtp_err_status_ok;

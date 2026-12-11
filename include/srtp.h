@@ -221,6 +221,7 @@ typedef enum {
     srtp_err_status_cryptex_err = 29,   /**< unsupported cryptex operation   */
     srtp_err_status_direction_mismatch =
         30, /**< operation does not match stream direction */
+    srtp_err_status_pkt_idx_expired = 31, /**< packet index exhausted */
 } srtp_err_status_t;
 
 typedef struct srtp_ctx_t_ srtp_ctx_t;
@@ -1054,6 +1055,8 @@ void srtp_append_salt_to_key(uint8_t *key,
  *    - srtp_err_status_buffer_small  the srtcp buffer is too small for the
  * SRTCP packet
  *    - srtp_err_status_direction_mismatch the stream is not a sender stream
+ *    - srtp_err_status_pkt_idx_expired the next SRTCP index exceeds the 31-bit
+ * range.
  *    - [other]                  if there was a failure in
  *                               the cryptographic mechanisms.
  */
@@ -1402,10 +1405,12 @@ srtp_err_status_t srtp_stream_get_packet_index(srtp_t session,
  * has been accepted. Before the direction is known, both answers are the
  * configured floor.
  *
- * returns err_status_ok on success, srtp_err_status_bad_param if there is no
- * stream, srtp_err_status_key_expired if the next index does not fit in 31
- * bits
- *
+ * @return
+ *    - srtp_err_status_ok on success.
+ *    - srtp_err_status_bad_param if an argument is invalid or there is no
+ * stream.
+ *    - srtp_err_status_pkt_idx_expired if the next SRTCP index exceeds the
+ * 31-bit range.
  */
 srtp_err_status_t srtp_stream_get_srtcp_index(srtp_t session,
                                               uint32_t ssrc,

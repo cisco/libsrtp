@@ -225,7 +225,7 @@ srtp_err_status_t test_rdb_db(void)
         }
     }
 
-    /* test for key expired */
+    /* test sender index initialization and advancement */
     if (srtp_rdb_init(&rdb) != srtp_err_status_ok) {
         printf("rdb_init failed\n");
         return srtp_err_status_fail;
@@ -256,9 +256,9 @@ srtp_err_status_t test_rdb_db(void)
         printf("rdb valiue was not 0x7fffffff\n");
         return srtp_err_status_fail;
     }
-    if (srtp_rdb_increment(&rdb) != srtp_err_status_key_expired) {
+    if (srtp_rdb_increment(&rdb) != srtp_err_status_pkt_idx_expired) {
         printf("srtp_rdb_increment of 0x7fffffff did not return "
-               "srtp_err_status_key_expired\n");
+               "srtp_err_status_pkt_idx_expired\n");
         return srtp_err_status_fail;
     }
     if (srtp_rdb_get_value(&rdb) != 0x7fffffff) {

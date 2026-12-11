@@ -5308,7 +5308,7 @@ srtp_err_status_t srtp_stream_get_srtcp_index(srtp_t session,
 
         if ((uint64_t)stream->rtcp_rdb.window_start + bit + 1 >
             SRTCP_INDEX_MASK) {
-            return srtp_err_status_key_expired;
+            return srtp_err_status_pkt_idx_expired;
         }
 
         *index = stream->rtcp_rdb.window_start + bit + 1;
@@ -5318,7 +5318,7 @@ srtp_err_status_t srtp_stream_get_srtcp_index(srtp_t session,
     if (stream->direction == dir_srtp_sender &&
         stream->rtcp_rdb.sender_initialized) {
         if (stream->rtcp_rdb.window_start >= SRTCP_INDEX_MASK) {
-            return srtp_err_status_key_expired;
+            return srtp_err_status_pkt_idx_expired;
         }
 
         *index = stream->rtcp_rdb.window_start + 1;

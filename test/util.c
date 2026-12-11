@@ -93,6 +93,7 @@ const char *err_status_string(srtp_err_status_t status)
         ERR_STATUS_STRING(buffer_small);
         ERR_STATUS_STRING(cryptex_err);
         ERR_STATUS_STRING(direction_mismatch);
+        ERR_STATUS_STRING(pkt_idx_expired);
     }
     return "unknown srtp_err_status";
 }
