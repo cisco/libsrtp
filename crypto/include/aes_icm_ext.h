@@ -49,6 +49,14 @@
 #include "cipher.h"
 #include "datatypes.h"
 
+/*
+ * The last two octets of the counter are the block index, so one keystream
+ * segment covers at most 0xffff blocks. Past that the counter carries into
+ * the packet index, or wraps, and the keystream repeats, so every backend
+ * tracks keystream_len and refuses to run past this limit.
+ */
+#define SRTP_AES_ICM_MAX_KEYSTREAM_LEN ((size_t)0xffff * 16)
+
 #ifdef OPENSSL
 
 #include <openssl/evp.h>
@@ -58,6 +66,7 @@ typedef struct {
     v128_t counter; /* holds the counter value          */
     v128_t offset;  /* initial offset value             */
     size_t key_size;
+    size_t keystream_len;
     EVP_CIPHER_CTX *ctx;
 } srtp_aes_icm_ctx_t;
 
@@ -71,6 +80,7 @@ typedef struct {
     v128_t offset;  /* initial offset value             */
     uint8_t key[SRTP_AES_256_KEY_LEN];
     size_t key_size;
+    size_t keystream_len;
     Aes *ctx;
 } srtp_aes_icm_ctx_t;
 
@@ -89,6 +99,7 @@ typedef struct {
     v128_t offset;  /* initial offset value             */
     size_t nc_off;
     size_t key_size;
+    size_t keystream_len;
     psa_aes_icm_ctx_t *ctx;
 } srtp_aes_icm_ctx_t;
 
@@ -103,6 +114,7 @@ typedef struct {
     v128_t counter;
     v128_t offset;
     size_t key_size;
+    size_t keystream_len;
     uint8_t iv[16];
     PK11SymKey *key;
     PK11Context *ctx;

@@ -284,6 +284,9 @@ static srtp_err_status_t srtp_aes_icm_nss_set_iv(void *cv,
     debug_print(srtp_mod_aes_icm, "set_counter: %s",
                 v128_hex_string(&c->counter));
 
+    /* a new keystream segment starts at block index zero */
+    c->keystream_len = 0;
+
     /* set up the PK11 context now that we have all the info */
     CK_AES_CTR_PARAMS param;
     param.ulCounterBits = 16;
@@ -340,6 +343,11 @@ static srtp_err_status_t srtp_aes_icm_nss_encrypt(void *cv,
         return srtp_err_status_bad_param;
     }
 
+    /* check that there is enough segment left */
+    if (src_len > SRTP_AES_ICM_MAX_KEYSTREAM_LEN - c->keystream_len) {
+        return srtp_err_status_terminus;
+    }
+
     int out_len = 0;
     int rv = PK11_CipherOp(c->ctx, dst, &out_len, (unsigned int)*dst_len, src,
                            (unsigned int)src_len);
@@ -347,6 +355,8 @@ static srtp_err_status_t srtp_aes_icm_nss_encrypt(void *cv,
     srtp_err_status_t status = srtp_err_status_ok;
     if (rv != SECSuccess) {
         status = srtp_err_status_cipher_fail;
+    } else {
+        c->keystream_len += src_len;
     }
 
     return status;

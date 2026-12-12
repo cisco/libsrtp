@@ -290,6 +290,9 @@ static srtp_err_status_t srtp_aes_icm_wolfssl_set_iv(
     debug_print(srtp_mod_aes_icm, "set_counter: %s",
                 v128_hex_string(&c->counter));
 
+    /* a new keystream segment starts at block index zero */
+    c->keystream_len = 0;
+
     /* Counter mode always encrypts. */
     err = wc_AesSetKey(c->ctx, c->key, (word32)c->key_size, c->counter.v8,
                        AES_ENCRYPTION);
@@ -332,12 +335,18 @@ static srtp_err_status_t srtp_aes_icm_wolfssl_encrypt(void *cv,
         return srtp_err_status_bad_param;
     }
 
+    /* check that there is enough segment left */
+    if (src_len > SRTP_AES_ICM_MAX_KEYSTREAM_LEN - c->keystream_len) {
+        return srtp_err_status_terminus;
+    }
+
     err = wc_AesCtrEncrypt(c->ctx, dst, src, (word32)src_len);
     if (err < 0) {
         debug_print(srtp_mod_aes_icm, "wolfSSL encrypt error: %d", err);
         return srtp_err_status_cipher_fail;
     }
     *dst_len = src_len;
+    c->keystream_len += src_len;
 
     return srtp_err_status_ok;
 }
