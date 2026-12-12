@@ -75,6 +75,8 @@ srtp_err_status_t srtp_validate_gcm_cryptex(void);
 #endif
 srtp_err_status_t srtp_validate_encrypted_extensions_headers(void);
 
+srtp_err_status_t srtp_validate_encrypted_extension_padding(void);
+
 #ifdef GCM
 srtp_err_status_t srtp_validate_encrypted_extensions_headers_gcm(void);
 #endif
@@ -536,6 +538,14 @@ int main(int argc, char *argv[])
         if (srtp_validate_encrypted_extensions_headers() == srtp_err_status_ok)
             printf("passed\n\n");
         else {
+            printf("failed\n");
+            exit(1);
+        }
+
+        printf("testing encrypted extension header padding\n");
+        if (srtp_validate_encrypted_extension_padding() == srtp_err_status_ok) {
+            printf("passed\n\n");
+        } else {
             printf("failed\n");
             exit(1);
         }
@@ -3381,6 +3391,124 @@ srtp_err_status_t srtp_validate_gcm_cryptex(void)
 }
 
 #endif
+
+/*
+ * RFC 8285 padding and end-of-extension handling. The ciphertext uses the
+ * RFC 6904 Appendix A.2 keystream for SSRC 0xcafebabe and sequence 0x1234,
+ * with only the data bytes of ID 1 encrypted at their offsets in the body.
+ */
+srtp_err_status_t srtp_validate_encrypted_extension_padding(void)
+{
+    // clang-format off
+    static const struct {
+        uint8_t profile[2];
+        uint8_t plaintext[8];
+        uint8_t ciphertext[8];
+        srtp_err_status_t expected_status;
+    } vectors[] = {
+        /* One-byte elements with leading, inter-element and trailing padding. */
+        {
+            { 0xbe, 0xde },
+            { 0x00, 0x10, 0xa5, 0x00, 0x11, 0xa5, 0x5a, 0x00 },
+            { 0x00, 0x10, 0x6d, 0x00, 0x11, 0x24, 0x9d, 0x00 },
+            srtp_err_status_ok,
+        },
+        /* Reserved ID 15 stops parsing even when its length does not fit. */
+        {
+            { 0xbe, 0xde },
+            { 0x10, 0xa5, 0xff, 0x11, 0xa5, 0x5a, 0x00, 0x00 },
+            { 0x10, 0xbc, 0xff, 0x11, 0xa5, 0x5a, 0x00, 0x00 },
+            srtp_err_status_ok,
+        },
+        /* One-byte ID 0 with a nonzero length nibble also stops parsing. */
+        {
+            { 0xbe, 0xde },
+            { 0x10, 0xa5, 0x0a, 0x11, 0xa5, 0x5a, 0x00, 0x00 },
+            { 0x10, 0xbc, 0x0a, 0x11, 0xa5, 0x5a, 0x00, 0x00 },
+            srtp_err_status_ok,
+        },
+        /* Two-byte elements with a leading pad and three trailing pads. */
+        {
+            { 0x10, 0x00 },
+            { 0x00, 0x01, 0x02, 0xa5, 0x5a, 0x00, 0x00, 0x00 },
+            { 0x00, 0x01, 0x02, 0x44, 0x8e, 0x00, 0x00, 0x00 },
+            srtp_err_status_ok,
+        },
+        /* Single pads between two-byte elements and at the end. */
+        {
+            { 0x10, 0x00 },
+            { 0x02, 0x00, 0x00, 0x01, 0x02, 0x01, 0x5a, 0x00 },
+            { 0x02, 0x00, 0x00, 0x01, 0x02, 0x80, 0x9d, 0x00 },
+            srtp_err_status_ok,
+        },
+        /* A final nonzero byte is an ID with a missing length field. */
+        {
+            { 0x10, 0x00 },
+            { 0x02, 0x00, 0x00, 0x01, 0x02, 0x01, 0x5a, 0x03 },
+            { 0 },
+            srtp_err_status_parse_err,
+        },
+        /* A length field extends beyond the two-byte extension body. */
+        {
+            { 0x10, 0x00 },
+            { 0x02, 0x00, 0x00, 0x01, 0x04, 0x01, 0x5a, 0x00 },
+            { 0 },
+            srtp_err_status_parse_err,
+        },
+    };
+    uint8_t plaintext[28] = {
+        0x90, 0x0f, 0x12, 0x34, 0xde, 0xca, 0xfb, 0xad,
+        0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xab, 0xab, 0xab, 0xab,
+    };
+    // clang-format on
+    const size_t profile_offset = 12;
+    const size_t body_offset = 16;
+    int headers[] = { 1 };
+    srtp_policy_t policy;
+
+    memset(&policy, 0, sizeof(policy));
+    srtp_crypto_policy_set_rtp_default(&policy.rtp);
+    srtp_crypto_policy_set_rtcp_default(&policy.rtcp);
+    policy.ssrc.type = ssrc_specific;
+    policy.ssrc.value = 0xcafebabe;
+    policy.key = test_key;
+    policy.window_size = 128;
+    policy.enc_xtn_hdr = headers;
+    policy.enc_xtn_hdr_count = 1;
+
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++) {
+        uint8_t packet[sizeof(plaintext) + SRTP_MAX_TRAILER_LEN];
+        int len = sizeof(plaintext);
+        srtp_t sender;
+
+        memcpy(plaintext + profile_offset, vectors[i].profile,
+               sizeof(vectors[i].profile));
+        memcpy(plaintext + body_offset, vectors[i].plaintext,
+               sizeof(vectors[i].plaintext));
+        memcpy(packet, plaintext, sizeof(plaintext));
+
+        CHECK_OK(srtp_create(&sender, &policy));
+        CHECK_RETURN(srtp_protect(sender, packet, &len),
+                     vectors[i].expected_status);
+        CHECK_OK(srtp_dealloc(sender));
+
+        if (vectors[i].expected_status == srtp_err_status_ok) {
+            srtp_t receiver;
+            CHECK_BUFFER_EQUAL((const char *)packet + body_offset,
+                               (const char *)vectors[i].ciphertext,
+                               sizeof(vectors[i].ciphertext));
+            CHECK_OK(srtp_create(&receiver, &policy));
+            CHECK_OK(srtp_unprotect(receiver, packet, &len));
+            CHECK(len == sizeof(plaintext));
+            CHECK_BUFFER_EQUAL((char *)packet, (char *)plaintext, len);
+            CHECK_OK(srtp_dealloc(receiver));
+        }
+    }
+
+    return srtp_err_status_ok;
+}
 
 /*
  * Test vectors taken from RFC 6904, Appendix A
