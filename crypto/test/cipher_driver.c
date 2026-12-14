@@ -347,7 +347,9 @@ srtp_err_status_t cipher_driver_self_test(srtp_cipher_type_t *ct)
  * calls
  */
 
-#define INITIAL_BUFLEN 1024
+/* Longer than a full-size packet, so backends that stage output in a buffer
+ * (mbedTLS 4) also have to grow it */
+#define INITIAL_BUFLEN 4096
 srtp_err_status_t cipher_driver_test_buffering(srtp_cipher_t *c)
 {
     int i, j, num_trials = 1000;
