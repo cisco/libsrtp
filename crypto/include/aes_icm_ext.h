@@ -80,6 +80,7 @@ typedef struct {
 typedef struct {
     psa_key_id_t key_id;
     psa_cipher_operation_t op;
+    size_t block_pos; /* bytes into the current keystream block */
 } psa_aes_icm_ctx_t;
 
 typedef struct {
