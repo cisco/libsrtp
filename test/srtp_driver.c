@@ -1676,6 +1676,21 @@ srtp_err_status_t srtp_test(const test_policy_t *policy,
         return status;
     }
 
+    /* Repeat protection requires opt-in and identical RTP input. */
+    size_t repeat_len = buffer_len;
+    CHECK_RETURN(
+        call_srtp_protect2(srtp_sender, hdr2, len2, &repeat_len, mki_index),
+        srtp_err_status_replay_fail);
+
+    CHECK_OK(srtp_policy_set_allow_repeat_tx(send_policy, true));
+    CHECK_OK(srtp_update(srtp_sender, send_policy));
+    memcpy(hdr2, hdr, len2);
+    repeat_len = buffer_len;
+    CHECK_OK(
+        call_srtp_protect2(srtp_sender, hdr2, len2, &repeat_len, mki_index));
+    CHECK(repeat_len == msg_len_enc);
+    CHECK_BUFFER_EQUAL(hdr2, hdr_enc, repeat_len);
+
     /*
      * if the policy includes authentication, then test for false positives
      */
