@@ -356,6 +356,37 @@ static srtp_err_status_t srtp_hmac_mbedtls_compute(void *statev,
 static const char srtp_hmac_mbedtls_description[] =
     "hmac sha-1 authentication function using mbedtls";
 
+/* RFC 2202 test case 6: a key longer than a block (hmac.c takes at most 20) */
+#define SRTP_HMAC_RFC2202_LONG_KEY_LEN 80
+/* clang-format off */
+static const uint8_t srtp_hmac_long_key_case_key[SRTP_HMAC_RFC2202_LONG_KEY_LEN] = {
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+    0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa
+};
+static const uint8_t srtp_hmac_long_key_case_data[] =
+    "Test Using Larger Than Block-Size Key - Hash Key First";
+static const uint8_t srtp_hmac_long_key_case_tag[SHA1_DIGEST_SIZE] = {
+    0xaa, 0x4a, 0xe5, 0xe1, 0x52, 0x72, 0xd0, 0x0e, 0x95, 0x70,
+    0x56, 0x37, 0xce, 0x8a, 0x3b, 0x55, 0xed, 0x40, 0x21, 0x12
+};
+/* clang-format on */
+
+static const srtp_auth_test_case_t srtp_hmac_long_key_test_case = {
+    sizeof(srtp_hmac_long_key_case_key),      /* octets in key */
+    srtp_hmac_long_key_case_key,              /* key */
+    sizeof(srtp_hmac_long_key_case_data) - 1, /* octets in data (no NUL) */
+    srtp_hmac_long_key_case_data,             /* data */
+    sizeof(srtp_hmac_long_key_case_tag),      /* octets in tag */
+    srtp_hmac_long_key_case_tag,              /* tag */
+    &srtp_hmac_test_case_0                    /* next test case */
+};
+
 /*
  * srtp_auth_type_t hmac is the hmac metaobject
  */
@@ -368,6 +399,6 @@ const srtp_auth_type_t srtp_hmac = {
     srtp_hmac_mbedtls_update,      /* */
     srtp_hmac_mbedtls_start,       /* */
     srtp_hmac_mbedtls_description, /* */
-    &srtp_hmac_test_case_0,        /* */
+    &srtp_hmac_long_key_test_case, /* */
     SRTP_HMAC_SHA1                 /* */
 };
