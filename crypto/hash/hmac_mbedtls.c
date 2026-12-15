@@ -59,40 +59,121 @@
 #endif
 #if MBEDTLS_VERSION_MAJOR >= 4
 #include <psa/crypto.h>
+#include <string.h>
+
+/*
+ * By default each packet gets a PSA MAC operation. With
+ * SRTP_MBEDTLS_HMAC_PRECOMPUTE set to 1, the SHA-1 states after K ^ ipad and
+ * K ^ opad (RFC 2104) are hashed once per key and cloned per packet. Each auth
+ * context then keeps two hash operations for its life, so the PSA
+ * implementation must be able to hold that many. A key longer than a SHA-1
+ * block, or a PSA implementation that can not clone a hash, still gets a PSA
+ * MAC per packet.
+ */
+#ifndef SRTP_MBEDTLS_HMAC_PRECOMPUTE
+#define SRTP_MBEDTLS_HMAC_PRECOMPUTE 0
+#endif
+
+#define SRTP_HMAC_SHA1_BLOCK_SIZE 64 /* SHA-1 input block, bytes */
+#define SRTP_HMAC_IPAD 0x36          /* RFC 2104 inner pad byte */
+#define SRTP_HMAC_OPAD 0x5c          /* RFC 2104 outer pad byte */
 
 typedef struct {
-    psa_mac_operation_t op;
-    psa_key_id_t key_id;
+    psa_hash_operation_t inner_base;
+    psa_hash_operation_t outer_base;
+    psa_hash_operation_t work; /* per packet: inner hash, then outer */
+    psa_mac_operation_t mac;   /* per packet, without psa_hash_clone() */
+    psa_key_id_t key_id;       /* the MAC key; PSA_KEY_ID_NULL with clone */
+    int work_started;          /* this packet's hash or MAC is set up */
 } psa_hmac_ctx_t;
+
+/* A PSA MAC per packet, as the PSA implementation can not clone a hash */
+static int srtp_hmac_psa_uses_mac(const psa_hmac_ctx_t *state)
+{
+    return state->key_id != PSA_KEY_ID_NULL;
+}
 
 static void srtp_hmac_psa_abort_work(psa_hmac_ctx_t *state)
 {
-    psa_mac_abort(&state->op);
+    psa_hash_abort(&state->work);
+    psa_mac_abort(&state->mac);
+    state->work_started = 0;
 }
 
-/* Start this packet's MAC */
+static void srtp_hmac_psa_abort_all(psa_hmac_ctx_t *state)
+{
+    srtp_hmac_psa_abort_work(state);
+    psa_hash_abort(&state->inner_base);
+    psa_hash_abort(&state->outer_base);
+    if (srtp_hmac_psa_uses_mac(state)) {
+        psa_destroy_key(state->key_id);
+        state->key_id = PSA_KEY_ID_NULL;
+    }
+}
+
+/* Start this packet's inner hash from inner_base, or its MAC */
 static srtp_err_status_t srtp_hmac_psa_begin(psa_hmac_ctx_t *state)
 {
     psa_status_t status;
 
     srtp_hmac_psa_abort_work(state); /* idempotent, safe on first use */
-    state->op = psa_mac_operation_init();
-    status = psa_mac_sign_setup(&state->op, state->key_id,
-                                PSA_ALG_HMAC(PSA_ALG_SHA_1));
+    state->work = psa_hash_operation_init();
+    state->mac = psa_mac_operation_init();
+    if (srtp_hmac_psa_uses_mac(state)) {
+        status = psa_mac_sign_setup(&state->mac, state->key_id,
+                                    PSA_ALG_HMAC(PSA_ALG_SHA_1));
+    } else {
+        status = psa_hash_clone(&state->inner_base, &state->work);
+    }
     if (status != PSA_SUCCESS) {
         srtp_hmac_psa_abort_work(state);
         return srtp_err_status_auth_fail;
     }
+    state->work_started = 1;
     return srtp_err_status_ok;
 }
 
-/* Add message bytes to this packet's MAC */
+/* Start this packet's hash or MAC, unless start() did */
+static srtp_err_status_t srtp_hmac_psa_ensure_begun(psa_hmac_ctx_t *state)
+{
+    return state->work_started ? srtp_err_status_ok
+                               : srtp_hmac_psa_begin(state);
+}
+
+/* Add message bytes to this packet's hash or MAC */
 static psa_status_t srtp_hmac_psa_update_work(psa_hmac_ctx_t *state,
                                               const uint8_t *message,
                                               size_t len)
 {
-    return psa_mac_update(&state->op, message, len);
+    if (srtp_hmac_psa_uses_mac(state)) {
+        return psa_mac_update(&state->mac, message, len);
+    }
+    return psa_hash_update(&state->work, message, len);
 }
+
+#if SRTP_MBEDTLS_HMAC_PRECOMPUTE
+/* Start `op` as SHA-1 over one block of (key_block ^ pad_byte) */
+static psa_status_t srtp_hmac_psa_hash_pad(
+    psa_hash_operation_t *op,
+    const uint8_t key_block[SRTP_HMAC_SHA1_BLOCK_SIZE],
+    uint8_t pad_byte)
+{
+    uint8_t padded[SRTP_HMAC_SHA1_BLOCK_SIZE];
+    psa_status_t status;
+    int i;
+
+    for (i = 0; i < SRTP_HMAC_SHA1_BLOCK_SIZE; i++) {
+        padded[i] = key_block[i] ^ pad_byte;
+    }
+    status = psa_hash_setup(op, PSA_ALG_SHA_1);
+    if (status == PSA_SUCCESS) {
+        status = psa_hash_update(op, padded, sizeof(padded));
+    }
+    octet_string_set_to_zero(padded, sizeof(padded));
+    return status;
+}
+#endif
+
 #else
 #include <mbedtls/md.h>
 #endif
@@ -105,6 +186,37 @@ srtp_debug_module_t srtp_mod_hmac = {
     0,                   /* debugging is off by default */
     "hmac sha-1 mbedtls" /* printable name for module   */
 };
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+/*
+ * Set up the context for a PSA MAC per packet, with K as a PSA HMAC key. The
+ * default; with SRTP_MBEDTLS_HMAC_PRECOMPUTE, for a key longer than a block or
+ * a PSA implementation that can not prepare the pad states: no plain SHA-1, or
+ * no psa_hash_clone() (a driver without one may answer PSA_ERROR_NOT_SUPPORTED
+ * or PSA_ERROR_BAD_STATE).
+ */
+static srtp_err_status_t srtp_hmac_psa_init_mac(psa_hmac_ctx_t *state,
+                                                const uint8_t *key,
+                                                int key_len)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_status_t status;
+
+    srtp_hmac_psa_abort_all(state);
+    psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
+    /* SIGN_HASH for PSA 1.0 implementations, SIGN_MESSAGE for 1.1 and later */
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH |
+                                       PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&attr, PSA_ALG_HMAC(PSA_ALG_SHA_1));
+    status = psa_import_key(&attr, key, (size_t)key_len, &state->key_id);
+    if (status != PSA_SUCCESS) {
+        debug_print(srtp_mod_hmac, "psa_import_key failed: %d", (int)status);
+        return srtp_err_status_auth_fail;
+    }
+    /* this packet's MAC starts in start() or the first update()/compute() */
+    return srtp_err_status_ok;
+}
+#endif
 
 static srtp_err_status_t srtp_hmac_mbedtls_alloc(srtp_auth_t **a,
                                                  int key_len,
@@ -142,8 +254,12 @@ static srtp_err_status_t srtp_hmac_mbedtls_alloc(srtp_auth_t **a,
             *a = NULL;
             return srtp_err_status_alloc_fail;
         }
+        state->inner_base = psa_hash_operation_init();
+        state->outer_base = psa_hash_operation_init();
+        state->work = psa_hash_operation_init();
+        state->mac = psa_mac_operation_init();
         state->key_id = PSA_KEY_ID_NULL;
-        state->op = psa_mac_operation_init();
+        state->work_started = 0;
         (*a)->state = state;
     }
 #else
@@ -171,8 +287,9 @@ static srtp_err_status_t srtp_hmac_mbedtls_dealloc(srtp_auth_t *a)
 #if MBEDTLS_VERSION_MAJOR >= 4
     psa_hmac_ctx_t *hmac_ctx = (psa_hmac_ctx_t *)a->state;
     if (hmac_ctx) {
-        psa_mac_abort(&hmac_ctx->op);
-        psa_destroy_key(hmac_ctx->key_id);
+        srtp_hmac_psa_abort_all(hmac_ctx);
+        /* the base states are derived from the key */
+        octet_string_set_to_zero(hmac_ctx, sizeof(psa_hmac_ctx_t));
         srtp_crypto_free(hmac_ctx);
     }
 #else
@@ -209,45 +326,53 @@ static srtp_err_status_t srtp_hmac_mbedtls_init(void *statev,
 {
 #if MBEDTLS_VERSION_MAJOR >= 4
     psa_hmac_ctx_t *state = (psa_hmac_ctx_t *)statev;
+#if SRTP_MBEDTLS_HMAC_PRECOMPUTE
+    uint8_t key_block[SRTP_HMAC_SHA1_BLOCK_SIZE];
     psa_status_t status;
-    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+#endif
 
     if (key_len < 0) {
         return srtp_err_status_bad_param;
     }
-
-    psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
-    /* SIGN_HASH is the PSA 1.0 baseline accepted by psa_mac_sign_setup;
-     * SIGN_MESSAGE was added in 1.1 as a superset. Set both so the import
-     * works on PSA 1.0 drivers (TF-M secure-image builds) as well as on
-     * mainline mbedTLS 4. */
-    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH |
-                                       PSA_KEY_USAGE_SIGN_MESSAGE);
-    psa_set_key_algorithm(&attr, PSA_ALG_HMAC(PSA_ALG_SHA_1));
-
-    if (state->key_id != PSA_KEY_ID_NULL) {
-        psa_destroy_key(state->key_id);
-        state->key_id = PSA_KEY_ID_NULL;
+    if (key_len == 0) {
+        return srtp_err_status_auth_fail; /* as the PSA HMAC key import did */
     }
 
-    status = psa_import_key(&attr, key, (size_t)key_len, &state->key_id);
+#if !SRTP_MBEDTLS_HMAC_PRECOMPUTE
+    return srtp_hmac_psa_init_mac(state, key, key_len);
+#else
+    if (key_len > SRTP_HMAC_SHA1_BLOCK_SIZE) {
+        return srtp_hmac_psa_init_mac(state, key, key_len);
+    }
+
+    srtp_hmac_psa_abort_all(state);
+    state->inner_base = psa_hash_operation_init();
+    state->outer_base = psa_hash_operation_init();
+    state->work = psa_hash_operation_init();
+
+    /* K, zero-padded to a block */
+    memset(key_block, 0, sizeof(key_block));
+    memcpy(key_block, key, (size_t)key_len);
+
+    status =
+        srtp_hmac_psa_hash_pad(&state->inner_base, key_block, SRTP_HMAC_IPAD);
+    if (status == PSA_SUCCESS) {
+        status = srtp_hmac_psa_hash_pad(&state->outer_base, key_block,
+                                        SRTP_HMAC_OPAD);
+    }
+    octet_string_set_to_zero(key_block, sizeof(key_block));
     if (status != PSA_SUCCESS) {
-        debug_print(srtp_mod_hmac, "psa_import_key failed: %d", status);
-        return srtp_err_status_auth_fail;
+        return srtp_hmac_psa_init_mac(state, key, key_len);
     }
 
-    /* Prime the operation so update()/finish() can be called without start().
-     */
-    if (srtp_hmac_psa_begin(state) != srtp_err_status_ok) {
-        /* Free the freshly imported key so we don't leak the slot if the
-         * caller treats auth_fail as fatal and skips dealloc. */
-        psa_destroy_key(state->key_id);
-        state->key_id = PSA_KEY_ID_NULL;
-        debug_print0(srtp_mod_hmac, "psa_mac_sign_setup failed");
-        return srtp_err_status_auth_fail;
+    /* Start the first packet's inner hash; this also finds out whether the
+     * PSA implementation can clone a hash operation */
+    if (psa_hash_clone(&state->inner_base, &state->work) != PSA_SUCCESS) {
+        return srtp_hmac_psa_init_mac(state, key, key_len);
     }
-
+    state->work_started = 1;
     return srtp_err_status_ok;
+#endif /* SRTP_MBEDTLS_HMAC_PRECOMPUTE */
 #else
     mbedtls_md_context_t *state = (mbedtls_md_context_t *)statev;
     const mbedtls_md_info_t *info = NULL;
@@ -285,6 +410,9 @@ static srtp_err_status_t srtp_hmac_mbedtls_update(void *statev,
     debug_print(srtp_mod_hmac, "input: %s",
                 srtp_octet_string_hex_string(message, msg_octets));
 
+    if (srtp_hmac_psa_ensure_begun(state) != srtp_err_status_ok) {
+        return srtp_err_status_auth_fail;
+    }
     if (srtp_hmac_psa_update_work(state, message, (size_t)msg_octets) !=
         PSA_SUCCESS) {
         srtp_hmac_psa_abort_work(state);
@@ -318,11 +446,48 @@ static psa_status_t srtp_hmac_psa_mac_finish(psa_mac_operation_t *op,
     return status;
 }
 
-/* This packet's tag */
+/* psa_hash_finish() into a SHA-1 digest, which it must fill */
+static psa_status_t srtp_hmac_psa_hash_finish(psa_hash_operation_t *op,
+                                              uint8_t out[SHA1_DIGEST_SIZE])
+{
+    size_t len = 0;
+    psa_status_t status = psa_hash_finish(op, out, SHA1_DIGEST_SIZE, &len);
+
+    if (status == PSA_SUCCESS && len != SHA1_DIGEST_SIZE) {
+        return PSA_ERROR_GENERIC_ERROR;
+    }
+    return status;
+}
+
+/* This packet's tag: from the MAC, or SHA-1((K ^ opad) || inner hash) */
 static psa_status_t srtp_hmac_psa_finish(psa_hmac_ctx_t *state,
                                          uint8_t tag[SHA1_DIGEST_SIZE])
 {
-    return srtp_hmac_psa_mac_finish(&state->op, tag);
+    uint8_t inner[SHA1_DIGEST_SIZE];
+    psa_status_t status;
+
+    if (srtp_hmac_psa_uses_mac(state)) {
+        return srtp_hmac_psa_mac_finish(&state->mac, tag);
+    }
+
+    status = srtp_hmac_psa_hash_finish(&state->work, inner);
+    if (status != PSA_SUCCESS) {
+        goto end;
+    }
+    /* the outer hash in work: finish left it free */
+    status = psa_hash_clone(&state->outer_base, &state->work);
+    if (status != PSA_SUCCESS) {
+        goto end;
+    }
+    status = psa_hash_update(&state->work, inner, sizeof(inner));
+    if (status != PSA_SUCCESS) {
+        goto end;
+    }
+    status = srtp_hmac_psa_hash_finish(&state->work, tag);
+
+end:
+    octet_string_set_to_zero(inner, sizeof(inner));
+    return status;
 }
 #endif
 
@@ -348,6 +513,11 @@ static srtp_err_status_t srtp_hmac_mbedtls_compute(void *statev,
         if (msg_octets < 0) {
             return srtp_err_status_bad_param;
         }
+
+        if (srtp_hmac_psa_ensure_begun(state) != srtp_err_status_ok) {
+            return srtp_err_status_auth_fail;
+        }
+        state->work_started = 0; /* consumed below */
 
         status = srtp_hmac_psa_update_work(state, message, (size_t)msg_octets);
         if (status != PSA_SUCCESS) {
