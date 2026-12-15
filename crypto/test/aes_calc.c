@@ -82,7 +82,8 @@ int main(int argc, char *argv[])
     v128_t data;
     uint8_t key[AES_MAX_KEY_LEN];
     srtp_aes_expanded_key_t exp_key;
-    size_t key_len, len;
+    srtp_aes_expanded_key_t dec_key;
+    size_t key_len, len, last;
     bool verbose = false;
     srtp_err_status_t status;
 
@@ -172,6 +173,28 @@ int main(int argc, char *argv[])
                 "error: calculated ciphertext %s does not match "
                 "expected ciphertext %s\n",
                 ciphertext, expected_ciphertext);
+        exit(1);
+    }
+
+    /*
+     * The decryption key schedule is the encryption one with the round keys
+     * reversed, so the first and last round keys trade places and are the only
+     * two the inverse mixColumn pass leaves alone. dec_key is filled with a
+     * non-zero pattern first, standing in for the uninitialized buffer a caller
+     * hands to an output parameter, so the round count has to come from the
+     * expansion.
+     */
+    last = exp_key.num_rounds;
+    memset(&dec_key, 0xa5, sizeof(dec_key));
+    status = srtp_aes_expand_decryption_key(key, key_len, &dec_key);
+    if (status) {
+        fprintf(stderr, "error: AES decryption key expansion failed.\n");
+        exit(1);
+    }
+    if (dec_key.num_rounds != last ||
+        memcmp(&dec_key.round[0], &exp_key.round[last], sizeof(v128_t)) != 0 ||
+        memcmp(&dec_key.round[last], &exp_key.round[0], sizeof(v128_t)) != 0) {
+        fprintf(stderr, "error: AES decryption key schedule is wrong\n");
         exit(1);
     }
 
