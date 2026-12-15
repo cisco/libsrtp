@@ -913,7 +913,6 @@ static srtp_err_status_t srtp_kdf_init(srtp_kdf_t *kdf,
 {
     memset(kdf, 0x0, sizeof(srtp_kdf_t));
 
-    /* The NULL cipher has zero key length */
     if (key_len == 0) {
         return srtp_err_status_ok;
     }
@@ -947,7 +946,6 @@ static srtp_err_status_t srtp_kdf_generate(srtp_kdf_t *kdf,
 {
     int ret;
 
-    /* The NULL cipher will not have an EVP */
     if (!kdf->evp) {
         return srtp_err_status_ok;
     }
@@ -1331,9 +1329,10 @@ srtp_err_status_t srtp_stream_init_keys(srtp_session_keys_t *session_keys,
     memset(tmp_key, 0x0, MAX_SRTP_KEY_LEN);
     memcpy(tmp_key, master_key->key, input_keylen);
 
-/* initialize KDF state     */
 #if defined(OPENSSL) && defined(OPENSSL_KDF)
-    stat = srtp_kdf_init(&kdf, tmp_key, rtp_base_key_len, rtp_salt_len);
+    /* Auth-only profiles also supply a master key and salt for the KDF. */
+    stat = srtp_kdf_init(&kdf, master_key->key, master_key->key_len,
+                         master_key->salt_len);
 #else
     stat = srtp_kdf_init(&kdf, tmp_key, kdf_keylen);
 #endif
