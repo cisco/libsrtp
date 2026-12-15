@@ -253,7 +253,8 @@ srtp_err_status_t srtp_cipher_type_test(
         }
 
         /* copy plaintext into test buffer */
-        if (test_case->ciphertext_length_octets > SELF_TEST_BUF_OCTETS) {
+        if (test_case->plaintext_length_octets > SELF_TEST_BUF_OCTETS ||
+            test_case->ciphertext_length_octets > SELF_TEST_BUF_OCTETS) {
             srtp_cipher_dealloc(c);
             return srtp_err_status_bad_param;
         }
@@ -301,8 +302,7 @@ srtp_err_status_t srtp_cipher_type_test(
         }
 
         debug_print(srtp_mod_cipher, "ciphertext:   %s",
-                    srtp_octet_string_hex_string(
-                        buffer, test_case->ciphertext_length_octets));
+                    srtp_octet_string_hex_string(buffer, len));
 
         /* compare the resulting ciphertext with that in the test case */
         if (len != test_case->ciphertext_length_octets) {
@@ -321,11 +321,11 @@ srtp_err_status_t srtp_cipher_type_test(
         if (status) {
             debug_print(srtp_mod_cipher, "c computed: %s",
                         srtp_octet_string_hex_string(
-                            buffer, 2 * test_case->plaintext_length_octets));
+                            buffer, test_case->ciphertext_length_octets));
             debug_print(srtp_mod_cipher, "c expected: %s",
                         srtp_octet_string_hex_string(
                             test_case->ciphertext,
-                            2 * test_case->plaintext_length_octets));
+                            test_case->ciphertext_length_octets));
 
             srtp_cipher_dealloc(c);
             return srtp_err_status_algo_fail;
@@ -398,8 +398,7 @@ srtp_err_status_t srtp_cipher_type_test(
         }
 
         debug_print(srtp_mod_cipher, "plaintext:     %s",
-                    srtp_octet_string_hex_string(
-                        buffer, test_case->plaintext_length_octets));
+                    srtp_octet_string_hex_string(buffer, len));
 
         /* compare the resulting plaintext with that in the test case */
         if (len != test_case->plaintext_length_octets) {
@@ -417,11 +416,11 @@ srtp_err_status_t srtp_cipher_type_test(
         if (status) {
             debug_print(srtp_mod_cipher, "p computed: %s",
                         srtp_octet_string_hex_string(
-                            buffer, 2 * test_case->plaintext_length_octets));
-            debug_print(srtp_mod_cipher, "p expected: %s",
-                        srtp_octet_string_hex_string(
-                            test_case->plaintext,
-                            2 * test_case->plaintext_length_octets));
+                            buffer, test_case->plaintext_length_octets));
+            debug_print(
+                srtp_mod_cipher, "p expected: %s",
+                srtp_octet_string_hex_string(
+                    test_case->plaintext, test_case->plaintext_length_octets));
 
             srtp_cipher_dealloc(c);
             return srtp_err_status_algo_fail;

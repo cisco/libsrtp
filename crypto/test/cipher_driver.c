@@ -64,6 +64,8 @@ void cipher_driver_test_throughput(srtp_cipher_t *c);
 
 srtp_err_status_t cipher_driver_self_test(srtp_cipher_type_t *ct);
 
+srtp_err_status_t cipher_driver_test_oversized_test_case(void);
+
 srtp_err_status_t cipher_driver_test_api(srtp_cipher_type_t *ct,
                                          size_t key_len,
                                          size_t tag_len);
@@ -240,6 +242,7 @@ int main(int argc, char *argv[])
 #ifdef HAVE_GCM
         cipher_driver_test_multi_aes_gcm_128();
 #endif
+        cipher_driver_test_oversized_test_case();
     }
 
     /* do timing and/or buffer_test on srtp_null_cipher */
@@ -376,6 +379,50 @@ srtp_err_status_t cipher_driver_self_test(srtp_cipher_type_t *ct)
     printf("running cipher self-test for %s...", ct->description);
     status = srtp_cipher_type_self_test(ct);
     CHECK_OK(status);
+    printf("passed\n");
+
+    return srtp_err_status_ok;
+}
+
+/*
+ * srtp_cipher_type_test() copies the plaintext of each test case into a fixed
+ * size buffer, so a test case that does not fit has to be rejected before the
+ * copy. Downstreams supply their own test data through
+ * srtp_replace_cipher_type(), so the length cannot be assumed to be sane.
+ */
+srtp_err_status_t cipher_driver_test_oversized_test_case(void)
+{
+    /* clang-format off */
+    uint8_t key[SRTP_AES_ICM_128_KEY_LEN_WSALT] = {
+        0xc6, 0x1e, 0x7a, 0x93, 0x74, 0x4f, 0x39, 0xee,
+        0x10, 0x73, 0x4a, 0xfe, 0x3f, 0xf7, 0xa0, 0x87,
+        0x30, 0xcb, 0xbc, 0x08, 0x86, 0x3d, 0x8c, 0x85,
+        0xd4, 0x9d, 0xb3, 0x4a, 0x9a, 0xe1
+    };
+    uint8_t iv[16] = {
+        0x00, 0x00, 0x00, 0x00, 0xca, 0xfe, 0xba, 0xbe,
+        0x00, 0x00, 0x00, 0x00, 0x12, 0x35, 0x00, 0x00
+    };
+    /* clang-format on */
+    uint8_t data[256];
+    srtp_cipher_test_case_t test_case;
+
+    printf("running cipher oversized test case check...");
+
+    memset(data, 0xab, sizeof(data));
+    memset(&test_case, 0, sizeof(test_case));
+    test_case.key_length_octets = sizeof(key);
+    test_case.key = key;
+    test_case.idx = iv;
+    /* the plaintext is larger than the buffer, the ciphertext is not */
+    test_case.plaintext_length_octets = sizeof(data);
+    test_case.plaintext = data;
+    test_case.ciphertext_length_octets = 16;
+    test_case.ciphertext = data;
+
+    CHECK_RETURN(srtp_cipher_type_test(&srtp_aes_icm_128, &test_case),
+                 srtp_err_status_bad_param);
+
     printf("passed\n");
 
     return srtp_err_status_ok;
