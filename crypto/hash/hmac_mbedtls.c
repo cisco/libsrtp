@@ -64,6 +64,35 @@ typedef struct {
     psa_mac_operation_t op;
     psa_key_id_t key_id;
 } psa_hmac_ctx_t;
+
+static void srtp_hmac_psa_abort_work(psa_hmac_ctx_t *state)
+{
+    psa_mac_abort(&state->op);
+}
+
+/* Start this packet's MAC */
+static srtp_err_status_t srtp_hmac_psa_begin(psa_hmac_ctx_t *state)
+{
+    psa_status_t status;
+
+    srtp_hmac_psa_abort_work(state); /* idempotent, safe on first use */
+    state->op = psa_mac_operation_init();
+    status = psa_mac_sign_setup(&state->op, state->key_id,
+                                PSA_ALG_HMAC(PSA_ALG_SHA_1));
+    if (status != PSA_SUCCESS) {
+        srtp_hmac_psa_abort_work(state);
+        return srtp_err_status_auth_fail;
+    }
+    return srtp_err_status_ok;
+}
+
+/* Add message bytes to this packet's MAC */
+static psa_status_t srtp_hmac_psa_update_work(psa_hmac_ctx_t *state,
+                                              const uint8_t *message,
+                                              size_t len)
+{
+    return psa_mac_update(&state->op, message, len);
+}
 #else
 #include <mbedtls/md.h>
 #endif
@@ -164,20 +193,7 @@ static srtp_err_status_t srtp_hmac_mbedtls_dealloc(srtp_auth_t *a)
 static srtp_err_status_t srtp_hmac_mbedtls_start(void *statev)
 {
 #if MBEDTLS_VERSION_MAJOR >= 4
-    psa_hmac_ctx_t *state = (psa_hmac_ctx_t *)statev;
-    /*
-     * Reset any in-flight MAC operation before re-priming.  psa_mac_abort is
-     * idempotent on a freshly-initialised handle so this is safe on first use.
-     */
-    psa_mac_abort(&state->op);
-    state->op = psa_mac_operation_init();
-
-    if (psa_mac_sign_setup(&state->op, state->key_id,
-                           PSA_ALG_HMAC(PSA_ALG_SHA_1)) != PSA_SUCCESS) {
-        psa_mac_abort(&state->op);
-        return srtp_err_status_auth_fail;
-    }
-    return srtp_err_status_ok;
+    return srtp_hmac_psa_begin((psa_hmac_ctx_t *)statev);
 #else
     mbedtls_md_context_t *state = (mbedtls_md_context_t *)statev;
     if (mbedtls_md_hmac_reset(state) != 0)
@@ -222,17 +238,12 @@ static srtp_err_status_t srtp_hmac_mbedtls_init(void *statev,
 
     /* Prime the operation so update()/finish() can be called without start().
      */
-    psa_mac_abort(&state->op);
-    state->op = psa_mac_operation_init();
-    status = psa_mac_sign_setup(&state->op, state->key_id,
-                                PSA_ALG_HMAC(PSA_ALG_SHA_1));
-    if (status != PSA_SUCCESS) {
-        psa_mac_abort(&state->op);
+    if (srtp_hmac_psa_begin(state) != srtp_err_status_ok) {
         /* Free the freshly imported key so we don't leak the slot if the
          * caller treats auth_fail as fatal and skips dealloc. */
         psa_destroy_key(state->key_id);
         state->key_id = PSA_KEY_ID_NULL;
-        debug_print(srtp_mod_hmac, "psa_mac_sign_setup failed: %d", status);
+        debug_print0(srtp_mod_hmac, "psa_mac_sign_setup failed");
         return srtp_err_status_auth_fail;
     }
 
@@ -274,9 +285,9 @@ static srtp_err_status_t srtp_hmac_mbedtls_update(void *statev,
     debug_print(srtp_mod_hmac, "input: %s",
                 srtp_octet_string_hex_string(message, msg_octets));
 
-    if (psa_mac_update(&state->op, message, (size_t)msg_octets) !=
+    if (srtp_hmac_psa_update_work(state, message, (size_t)msg_octets) !=
         PSA_SUCCESS) {
-        psa_mac_abort(&state->op);
+        srtp_hmac_psa_abort_work(state);
         return srtp_err_status_auth_fail;
     }
     return srtp_err_status_ok;
@@ -292,6 +303,28 @@ static srtp_err_status_t srtp_hmac_mbedtls_update(void *statev,
     return srtp_err_status_ok;
 #endif
 }
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+/* psa_mac_sign_finish() into a SHA-1 digest, which it must fill */
+static psa_status_t srtp_hmac_psa_mac_finish(psa_mac_operation_t *op,
+                                             uint8_t tag[SHA1_DIGEST_SIZE])
+{
+    size_t len = 0;
+    psa_status_t status = psa_mac_sign_finish(op, tag, SHA1_DIGEST_SIZE, &len);
+
+    if (status == PSA_SUCCESS && len != SHA1_DIGEST_SIZE) {
+        return PSA_ERROR_GENERIC_ERROR;
+    }
+    return status;
+}
+
+/* This packet's tag */
+static psa_status_t srtp_hmac_psa_finish(psa_hmac_ctx_t *state,
+                                         uint8_t tag[SHA1_DIGEST_SIZE])
+{
+    return srtp_hmac_psa_mac_finish(&state->op, tag);
+}
+#endif
 
 static srtp_err_status_t srtp_hmac_mbedtls_compute(void *statev,
                                                    const uint8_t *message,
@@ -310,21 +343,20 @@ static srtp_err_status_t srtp_hmac_mbedtls_compute(void *statev,
 #if MBEDTLS_VERSION_MAJOR >= 4
     {
         psa_hmac_ctx_t *state = (psa_hmac_ctx_t *)statev;
-        size_t out_len = 0;
+        psa_status_t status;
 
         if (msg_octets < 0) {
             return srtp_err_status_bad_param;
         }
 
-        if (psa_mac_update(&state->op, message, (size_t)msg_octets) !=
-            PSA_SUCCESS) {
-            psa_mac_abort(&state->op);
+        status = srtp_hmac_psa_update_work(state, message, (size_t)msg_octets);
+        if (status != PSA_SUCCESS) {
+            srtp_hmac_psa_abort_work(state);
             return srtp_err_status_auth_fail;
         }
-
-        if (psa_mac_sign_finish(&state->op, hash_value, sizeof(hash_value),
-                                &out_len) != PSA_SUCCESS) {
-            psa_mac_abort(&state->op);
+        status = srtp_hmac_psa_finish(state, hash_value);
+        if (status != PSA_SUCCESS) {
+            srtp_hmac_psa_abort_work(state);
             return srtp_err_status_auth_fail;
         }
     }
