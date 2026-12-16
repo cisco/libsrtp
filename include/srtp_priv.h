@@ -100,13 +100,8 @@ typedef struct srtp_policy_ctx_t_ {
     size_t mki_size;        /** Size of MKI when in use              */
     size_t window_size;     /**< The window size to use for replay   */
                             /**< protection.                         */
-    bool allow_repeat_tx;   /**< Whether retransmissions of          */
-                            /**< packets with the same sequence      */
-                            /**< number are allowed.                 */
-                            /**< (Note that such repeated            */
-                            /**< transmissions must have the same    */
-                            /**< RTP payload, or a severe security   */
-                            /**< weakness is introduced!)            */
+    bool allow_repeat_tx;   /**< Allow repeated RTP packet indices   */
+                            /**< for bit-for-bit identical packets.  */
     uint8_t enc_xtn_hdr[SRTP_MAX_NUM_ENC_HDR_XTND_IDS]; /**< List of header ids
                                                            to encrypt.      */
     size_t enc_xtn_hdr_count; /**< Number of entries in list of header */

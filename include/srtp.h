@@ -552,7 +552,16 @@ srtp_err_status_t srtp_policy_set_window_size(srtp_policy_t policy,
                                               size_t window_size);
 
 /**
- * @brief Enable or disable repeat transmission for RTP.
+ * @brief Allow protecting RTP again at an index already used by the stream.
+ *
+ * Repeat protection applies to AES-ICM and AES-GCM and defaults to disabled.
+ *
+ * @warning When repeat protection is enabled, the caller must supply a
+ * bit-for-bit copy of the original unprotected RTP packet and use the same
+ * protection settings. The header, extensions, payload, and padding must all
+ * match. Using the same key and index with different data can expose
+ * plaintext and, with AES-GCM, enable forgery. Prefer retransmitting the
+ * original protected SRTP packet to avoid a second encryption at that index.
  *
  * @param policy policy handle.
  * @param allow true to allow repeat transmissions, false otherwise.
@@ -765,7 +774,8 @@ srtp_err_status_t srtp_shutdown(void);
  *
  * @return
  *    - srtp_err_status_ok            no problems
- *    - srtp_err_status_replay_fail   rtp sequence number was non-increasing
+ *    - srtp_err_status_replay_fail   the RTP packet index was already used
+ *      and repeat protection is disabled
  *    - srtp_err_status_buffer_small  the srtp buffer is too small for the SRTP
  * packet
  *    - srtp_err_status_direction_mismatch the stream is not a sender stream
