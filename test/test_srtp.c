@@ -69,6 +69,7 @@ void srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output(void);
 void srtp_calc_aead_iv_srtcp_seq_num_over_0x7FFFFFFF_bad_param(void);
 void srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
+void srtp_key_limit_update_stays_expired(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
 #endif
@@ -93,6 +94,8 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
                 srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number },
               { "srtp_policy_validate_rejects_oversized_auth_tag()",
                 srtp_policy_validate_rejects_oversized_auth_tag },
+              { "srtp_key_limit_update_stays_expired()",
+                srtp_key_limit_update_stays_expired },
 #ifdef HAVE_GCM
               { "srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over()",
                 srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over },
@@ -240,6 +243,69 @@ void srtp_policy_validate_rejects_oversized_auth_tag(void)
     TEST_CHECK(srtp_policy_validate(policy) == srtp_err_status_bad_param);
 
     srtp_policy_destroy(policy);
+}
+
+void srtp_key_limit_update_stays_expired(void)
+{
+    srtp_key_limit_ctx_t limit;
+    const uint32_t ssrc = 0x12345678;
+    const uint8_t key[SRTP_AES_128_KEY_LEN] = { 0 };
+    const uint8_t salt[SRTP_SALT_LEN] = { 0 };
+    srtp_policy_t policy = NULL;
+    srtp_t session = NULL;
+    srtp_stream_ctx_t *stream = NULL;
+    uint8_t rtp[28] = { 0 };
+    uint8_t srtp[64] = { 0 };
+    size_t srtp_len = sizeof(srtp);
+    uint32_t net_ssrc = htonl(ssrc);
+
+    TEST_CHECK(srtp_key_limit_set(&limit, 0x10001) == srtp_err_status_ok);
+    TEST_CHECK(srtp_key_limit_update(&limit) == srtp_key_event_normal);
+    TEST_CHECK(srtp_key_limit_update(&limit) == srtp_key_event_soft_limit);
+    TEST_CHECK(limit.state == srtp_key_state_past_soft_limit);
+
+    limit.num_left = 2;
+    TEST_CHECK(srtp_key_limit_update(&limit) == srtp_key_event_soft_limit);
+    TEST_CHECK(srtp_key_limit_update(&limit) == srtp_key_event_hard_limit);
+    TEST_CHECK(limit.state == srtp_key_state_expired);
+    TEST_CHECK(limit.num_left == 0);
+
+    TEST_CHECK(srtp_key_limit_update(&limit) == srtp_key_event_hard_limit);
+    TEST_CHECK(limit.state == srtp_key_state_expired);
+    TEST_CHECK(limit.num_left == 0);
+
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    TEST_CHECK(srtp_policy_create(&policy) == srtp_err_status_ok);
+    TEST_CHECK(
+        srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80) ==
+        srtp_err_status_ok);
+    TEST_CHECK(
+        srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_specific, ssrc }) ==
+        srtp_err_status_ok);
+    TEST_CHECK(srtp_policy_add_key(policy, key, sizeof(key), salt, sizeof(salt),
+                                   NULL, 0) == srtp_err_status_ok);
+    TEST_CHECK(srtp_create(&session, policy) == srtp_err_status_ok);
+    srtp_policy_destroy(policy);
+
+    stream = srtp_get_stream(session, net_ssrc);
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+    stream->session_keys[0].limit->state = srtp_key_state_past_soft_limit;
+
+    rtp[0] = 0x80;
+    rtp[3] = 1;
+    memcpy(rtp + 8, &net_ssrc, sizeof(net_ssrc));
+
+    TEST_CHECK(srtp_protect(session, rtp, sizeof(rtp), srtp, &srtp_len, 0) ==
+               srtp_err_status_key_expired);
+
+    rtp[3] = 2;
+    srtp_len = sizeof(srtp);
+    TEST_CHECK(srtp_protect(session, rtp, sizeof(rtp), srtp, &srtp_len, 0) ==
+               srtp_err_status_key_expired);
+
+    TEST_CHECK(srtp_dealloc(session) == srtp_err_status_ok);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
 }
 
 #ifdef HAVE_GCM
