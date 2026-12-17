@@ -156,6 +156,7 @@ srtp_err_status_t srtp_test_initial_indices(void);
 
 srtp_err_status_t srtp_test_cryptex_csrc_but_no_extension_header(void);
 srtp_err_status_t srtp_test_cryptex_disable(void);
+srtp_err_status_t srtp_test_cryptex_null_cipher(void);
 srtp_err_status_t srtp_test_cryptex_and_enc_xtn_hdr(void);
 srtp_err_status_t srtp_test_cryptex_not_in_place_distinct_buffer(void);
 
@@ -1042,6 +1043,14 @@ int main(int argc, char *argv[])
 
         printf("testing cryptex_disable()...");
         if (srtp_test_cryptex_disable() == srtp_err_status_ok) {
+            printf("passed\n");
+        } else {
+            printf("failed\n");
+            exit(1);
+        }
+
+        printf("testing cryptex_null_cipher()...");
+        if (srtp_test_cryptex_null_cipher() == srtp_err_status_ok) {
             printf("passed\n");
         } else {
             printf("failed\n");
@@ -3673,6 +3682,48 @@ srtp_err_status_t srtp_test_cryptex_disable(void)
     CHECK_OK(srtp_dealloc(srtp_snd));
     CHECK_OK(srtp_dealloc(srtp_recv));
     srtp_policy_destroy(policy);
+
+    return srtp_err_status_ok;
+}
+
+srtp_err_status_t srtp_test_cryptex_null_cipher(void)
+{
+    const uint32_t test_ssrc = 0xcafebabe;
+    srtp_policy_t policy;
+    srtp_t srtp_snd, srtp_recv;
+
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_null_sha1_80));
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, test_ssrc }));
+    CHECK_OK(policy_set_key(policy, test_key));
+    CHECK_OK(srtp_policy_set_cryptex(policy, true));
+
+    CHECK_OK(srtp_create(&srtp_snd, policy));
+    CHECK_OK(srtp_create(&srtp_recv, policy));
+    srtp_policy_destroy(policy);
+
+    size_t packet_len;
+    uint8_t *packet = create_rtp_test_packet(100, test_ssrc, 1, 1000, true,
+                                             &packet_len, NULL);
+    // cryptex profile in the clear text, which the sender does not change
+    packet[12] = 0xc0;
+    packet[13] = 0xde;
+
+    uint8_t clear_text[1400];
+    memcpy(clear_text, packet, packet_len);
+    size_t clear_text_len = packet_len;
+
+    CHECK_OK(call_srtp_protect(srtp_snd, packet, &packet_len, 0));
+    CHECK(get_xtn_profile(packet) == 0xc0de);
+
+    CHECK_OK(call_srtp_unprotect(srtp_recv, packet, &packet_len));
+    CHECK(packet_len == clear_text_len);
+    CHECK_BUFFER_EQUAL(packet, clear_text, clear_text_len);
+
+    free(packet);
+    CHECK_OK(srtp_dealloc(srtp_snd));
+    CHECK_OK(srtp_dealloc(srtp_recv));
 
     return srtp_err_status_ok;
 }
