@@ -3698,57 +3698,69 @@ static void srtp_stream_carry_over_state(srtp_stream_ctx_t *stream,
 
 struct update_template_stream_data {
     srtp_err_status_t status;
-    srtp_t session;
+    srtp_stream_t old_stream_template;
     srtp_stream_t new_stream_template;
     srtp_stream_list_t new_stream_list;
 };
+
+static bool srtp_stream_is_template_clone(
+    const srtp_stream_ctx_t *stream,
+    const srtp_stream_ctx_t *stream_template)
+{
+    return stream->session_keys[0].rtp_auth ==
+           stream_template->session_keys[0].rtp_auth;
+}
 
 static bool update_template_stream_cb(srtp_stream_t stream, void *raw_data)
 {
     struct update_template_stream_data *data =
         (struct update_template_stream_data *)raw_data;
-    srtp_t session = data->session;
-    uint32_t ssrc = stream->ssrc;
-    srtp_stream_t old_stream = stream;
 
-    /* old / non-template streams are copied unchanged */
-    if (stream->session_keys[0].rtp_auth !=
-        session->stream_template->session_keys[0].rtp_auth) {
-        srtp_stream_list_remove(session->stream_list, stream);
-        data->status = srtp_insert_or_dealloc_stream(
-            data->new_stream_list, stream, session->stream_template);
-        if (data->status) {
-            return false;
-        }
-        return true;
+    if (!srtp_stream_is_template_clone(stream, data->old_stream_template)) {
+        /* The live list still owns explicitly configured streams. */
+        data->status = srtp_stream_list_insert(data->new_stream_list, stream);
+        return data->status == srtp_err_status_ok;
     }
 
-    /* detach the old stream, but keep it alive for the state transfer */
-    srtp_stream_list_remove(session->stream_list, old_stream);
-
-    /* allocate and initialize a new stream */
-    data->status = srtp_stream_clone(data->new_stream_template, ssrc, &stream);
+    srtp_stream_t replacement;
+    data->status = srtp_stream_clone(data->new_stream_template, stream->ssrc,
+                                     &replacement);
     if (data->status) {
-        srtp_stream_dealloc(old_stream, session->stream_template);
         return false;
     }
 
-    srtp_stream_carry_over_state(stream, old_stream);
+    srtp_stream_carry_over_state(replacement, stream);
+    data->status = srtp_insert_or_dealloc_stream(
+        data->new_stream_list, replacement, data->new_stream_template);
+    return data->status == srtp_err_status_ok;
+}
 
-    data->status = srtp_stream_dealloc(old_stream, session->stream_template);
-    if (data->status) {
-        srtp_stream_dealloc(stream, data->new_stream_template);
-        return false;
-    }
+struct discard_template_streams_data {
+    srtp_stream_list_t list;
+    srtp_stream_t stream_template;
+};
 
-    /* add new stream to the head of the new_stream_list */
-    data->status = srtp_insert_or_dealloc_stream(data->new_stream_list, stream,
-                                                 data->new_stream_template);
-    if (data->status) {
-        return false;
+static bool discard_template_stream_cb(srtp_stream_t stream, void *raw_data)
+{
+    struct discard_template_streams_data *data =
+        (struct discard_template_streams_data *)raw_data;
+
+    srtp_stream_list_remove(data->list, stream);
+    if (srtp_stream_is_template_clone(stream, data->stream_template)) {
+        srtp_stream_dealloc(stream, data->stream_template);
     }
 
     return true;
+}
+
+/* Explicit streams remain in the list the session keeps. */
+static void discard_template_streams(srtp_stream_list_t list,
+                                     srtp_stream_t stream_template)
+{
+    struct discard_template_streams_data data = { list, stream_template };
+    srtp_stream_list_for_each(list, discard_template_stream_cb, &data);
+    srtp_stream_list_dealloc(list);
+    srtp_stream_dealloc(stream_template, NULL);
 }
 
 static srtp_err_status_t is_update_policy_compatable(srtp_stream_t stream,
@@ -3832,29 +3844,25 @@ static srtp_err_status_t update_template_streams(srtp_t session,
         return status;
     }
 
-    /* process streams */
-    struct update_template_stream_data data = { srtp_err_status_ok, session,
-                                                new_stream_template,
-                                                new_stream_list };
-    srtp_stream_list_for_each(session->stream_list, update_template_stream_cb,
+    /* Stage replacements while the live streams and their state are intact. */
+    srtp_stream_t old_stream_template = session->stream_template;
+    srtp_stream_list_t old_stream_list = session->stream_list;
+    struct update_template_stream_data data = {
+        .status = srtp_err_status_ok,
+        .old_stream_template = old_stream_template,
+        .new_stream_template = new_stream_template,
+        .new_stream_list = new_stream_list,
+    };
+    srtp_stream_list_for_each(old_stream_list, update_template_stream_cb,
                               &data);
     if (data.status) {
-        /* free new allocations */
-        srtp_remove_and_dealloc_streams(new_stream_list, new_stream_template);
-        srtp_stream_list_dealloc(new_stream_list);
-        srtp_stream_dealloc(new_stream_template, NULL);
+        discard_template_streams(new_stream_list, new_stream_template);
         return data.status;
     }
 
-    /* dealloc old list / template */
-    srtp_remove_and_dealloc_streams(session->stream_list,
-                                    session->stream_template);
-    srtp_stream_list_dealloc(session->stream_list);
-    srtp_stream_dealloc(session->stream_template, NULL);
-
-    /* set new list / template */
     session->stream_template = new_stream_template;
     session->stream_list = new_stream_list;
+    discard_template_streams(old_stream_list, old_stream_template);
     return srtp_err_status_ok;
 }
 

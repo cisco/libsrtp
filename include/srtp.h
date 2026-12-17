@@ -937,6 +937,9 @@ srtp_err_status_t srtp_update(srtp_t session, const srtp_policy_t policy);
  * policy and key. The existing ROC value and RTP replay state of
  * all stream(s) will be preserved.
  *
+ * If preparing a wildcard update fails, the session retains its streams,
+ * packet indices, and replay state.
+ *
  * @param session is the SRTP session that contains the streams
  *        to be updated.
  *
