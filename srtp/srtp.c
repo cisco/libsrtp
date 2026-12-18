@@ -756,6 +756,7 @@ static srtp_err_status_t srtp_stream_clone(
     str->enc_xtn_hdr = stream_template->enc_xtn_hdr;
     str->enc_xtn_hdr_count = stream_template->enc_xtn_hdr_count;
     str->use_cryptex = stream_template->use_cryptex;
+    str->require_cryptex = stream_template->require_cryptex;
 
     /* defensive coding */
     str->next = NULL;

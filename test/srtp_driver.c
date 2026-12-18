@@ -2796,6 +2796,35 @@ srtp_err_status_t srtp_test_require_cryptex(void)
     CHECK_OK(srtp_dealloc(srtp_recv));
     free(packet);
 
+    /*
+     * The requirement must also apply to streams cloned from the
+     * inbound wildcard template: a first packet without a header
+     * extension creates the cloned stream, and a following packet
+     * with a plaintext header extension must still be rejected.
+     */
+    policy.ssrc.type = ssrc_any_outbound;
+    CHECK_OK(srtp_create(&srtp_snd, &policy));
+    CHECK_OK(srtp_set_stream_use_cryptex(srtp_snd, &policy.ssrc, 0));
+    policy.ssrc.type = ssrc_any_inbound;
+    CHECK_OK(srtp_create(&srtp_recv, &policy));
+    CHECK_OK(srtp_set_stream_require_cryptex(srtp_recv, &policy.ssrc, 1));
+
+    packet = srtp_create_test_packet(100, policy.ssrc.value, &packet_len);
+    CHECK_OK(srtp_protect(srtp_snd, packet, &packet_len));
+    CHECK_OK(srtp_unprotect(srtp_recv, packet, &packet_len));
+    free(packet);
+
+    packet =
+        srtp_create_test_packet_ext_hdr(100, policy.ssrc.value, &packet_len);
+    packet->seq = htons(0x1235);
+    CHECK_OK(srtp_protect(srtp_snd, packet, &packet_len));
+    CHECK_RETURN(srtp_unprotect(srtp_recv, packet, &packet_len),
+                 srtp_err_status_cryptex_err);
+
+    CHECK_OK(srtp_dealloc(srtp_snd));
+    CHECK_OK(srtp_dealloc(srtp_recv));
+    free(packet);
+
     return srtp_err_status_ok;
 }
 
