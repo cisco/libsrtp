@@ -639,8 +639,8 @@ srtp_err_status_t srtp_remove_stream(srtp_t session, uint32_t ssrc);
  *
  * The function call srtp_update(session, policy) updates
  * all the streams in the session applying the given policy
- * and key. The existing ROC value of all streams will be
- * preserved.
+ * and key. The existing ROC value and cryptex settings of all
+ * streams will be preserved.
  *
  * @param session is the SRTP session that contains the streams
  *        to be updated.
@@ -665,8 +665,8 @@ srtp_err_status_t srtp_update(srtp_t session, const srtp_policy_t *policy);
  *
  * The function call srtp_update_stream(session, policy) updates
  * the stream(s) in the session that match applying the given
- * policy and key. The existing ROC value of all stream(s) will
- * be preserved.
+ * policy and key. The existing ROC value and cryptex settings of
+ * all stream(s) will be preserved.
  *
  * @param session is the SRTP session that contains the streams
  *        to be updated.
