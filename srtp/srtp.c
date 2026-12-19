@@ -3378,6 +3378,8 @@ static int update_template_stream_cb(srtp_stream_t stream, void *raw_data)
     uint32_t ssrc = stream->ssrc;
     srtp_xtd_seq_num_t old_index;
     srtp_rdb_t old_rtcp_rdb;
+    int old_use_cryptex;
+    int old_require_cryptex;
 
     /* old / non-template streams are copied unchanged */
     if (stream->session_keys[0].rtp_auth !=
@@ -3394,6 +3396,8 @@ static int update_template_stream_cb(srtp_stream_t stream, void *raw_data)
     /* save old extendard seq */
     old_index = stream->rtp_rdbx.index;
     old_rtcp_rdb = stream->rtcp_rdb;
+    old_use_cryptex = stream->use_cryptex;
+    old_require_cryptex = stream->require_cryptex;
 
     /* remove stream */
     data->status = srtp_remove_stream(session, ssrc);
@@ -3417,6 +3421,8 @@ static int update_template_stream_cb(srtp_stream_t stream, void *raw_data)
     /* restore old extended seq */
     stream->rtp_rdbx.index = old_index;
     stream->rtcp_rdb = old_rtcp_rdb;
+    stream->use_cryptex = old_use_cryptex;
+    stream->require_cryptex = old_require_cryptex;
 
     return 0;
 }
@@ -3437,6 +3443,12 @@ static srtp_err_status_t update_template_streams(srtp_t session,
         return srtp_err_status_bad_param;
     }
 
+    if (policy->ssrc.type == ssrc_any_outbound &&
+        session->stream_template->use_cryptex &&
+        policy->enc_xtn_hdr_count > 0) {
+        return srtp_err_status_bad_param;
+    }
+
     /* allocate new template stream  */
     status = srtp_stream_alloc(&new_stream_template, policy);
     if (status) {
@@ -3449,6 +3461,10 @@ static srtp_err_status_t update_template_streams(srtp_t session,
         srtp_crypto_free(new_stream_template);
         return status;
     }
+
+    new_stream_template->use_cryptex = session->stream_template->use_cryptex;
+    new_stream_template->require_cryptex =
+        session->stream_template->require_cryptex;
 
     /* allocate new stream list */
     status = srtp_stream_list_alloc(&new_stream_list);
@@ -3489,6 +3505,8 @@ static srtp_err_status_t update_stream(srtp_t session,
     srtp_err_status_t status;
     srtp_xtd_seq_num_t old_index;
     srtp_rdb_t old_rtcp_rdb;
+    int old_use_cryptex;
+    int old_require_cryptex;
     srtp_stream_t stream;
 
     status = srtp_valid_policy(policy);
@@ -3504,6 +3522,8 @@ static srtp_err_status_t update_stream(srtp_t session,
     /* save old extendard seq */
     old_index = stream->rtp_rdbx.index;
     old_rtcp_rdb = stream->rtcp_rdb;
+    old_use_cryptex = stream->use_cryptex;
+    old_require_cryptex = stream->require_cryptex;
 
     status = srtp_remove_stream(session, htonl(policy->ssrc.value));
     if (status) {
@@ -3523,6 +3543,8 @@ static srtp_err_status_t update_stream(srtp_t session,
     /* restore old extended seq */
     stream->rtp_rdbx.index = old_index;
     stream->rtcp_rdb = old_rtcp_rdb;
+    stream->use_cryptex = old_use_cryptex;
+    stream->require_cryptex = old_require_cryptex;
 
     return srtp_err_status_ok;
 }

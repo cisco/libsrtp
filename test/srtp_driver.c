@@ -125,6 +125,8 @@ srtp_err_status_t srtp_test_require_cryptex(void);
 
 srtp_err_status_t srtp_test_cryptex_and_enc_xtn_hdr(void);
 
+srtp_err_status_t srtp_test_update_cryptex(void);
+
 double srtp_bits_per_second(int msg_len_octets, const srtp_policy_t *policy);
 
 double srtp_rejections_per_second(int msg_len_octets,
@@ -722,6 +724,14 @@ int main(int argc, char *argv[])
 
         printf("testing require_cryptex()...");
         if (srtp_test_require_cryptex() == srtp_err_status_ok) {
+            printf("passed\n");
+        } else {
+            printf("failed\n");
+            exit(1);
+        }
+
+        printf("testing update_cryptex()...");
+        if (srtp_test_update_cryptex() == srtp_err_status_ok) {
             printf("passed\n");
         } else {
             printf("failed\n");
@@ -2824,6 +2834,94 @@ srtp_err_status_t srtp_test_require_cryptex(void)
     CHECK_OK(srtp_dealloc(srtp_snd));
     CHECK_OK(srtp_dealloc(srtp_recv));
     free(packet);
+
+    return srtp_err_status_ok;
+}
+
+static srtp_err_status_t protect_ext_hdr_packet(srtp_t session,
+                                                uint32_t ssrc,
+                                                uint16_t seq,
+                                                srtp_hdr_t **packet,
+                                                int *packet_len)
+{
+    *packet = srtp_create_test_packet_ext_hdr(100, ssrc, packet_len);
+    (*packet)->seq = htons(seq);
+    return srtp_protect(session, *packet, packet_len);
+}
+
+srtp_err_status_t srtp_test_update_cryptex(void)
+{
+    const srtp_ssrc_type_t snd_types[] = { ssrc_any_outbound, ssrc_specific };
+    const srtp_ssrc_type_t recv_types[] = { ssrc_any_inbound, ssrc_specific };
+    const uint32_t ssrc = 0xcafebabe;
+    int headers[] = { 1 };
+    srtp_policy_t policy;
+    memset(&policy, 0, sizeof(policy));
+    srtp_crypto_policy_set_rtp_default(&policy.rtp);
+    srtp_crypto_policy_set_rtcp_default(&policy.rtcp);
+    policy.ssrc.value = ssrc;
+    policy.key = test_key;
+    policy.window_size = 128;
+
+    for (size_t i = 0; i < 2; i++) {
+        srtp_t snd, snd_plain, recv;
+        srtp_hdr_t *packet;
+        int len;
+
+        policy.ssrc.type = snd_types[i];
+        CHECK_OK(srtp_create(&snd_plain, &policy));
+        CHECK_OK(srtp_create(&snd, &policy));
+        CHECK_OK(srtp_set_stream_use_cryptex(snd, &policy.ssrc, 1));
+        policy.ssrc.type = recv_types[i];
+        CHECK_OK(srtp_create(&recv, &policy));
+        CHECK_OK(srtp_set_stream_use_cryptex(recv, &policy.ssrc, 1));
+        CHECK_OK(srtp_set_stream_require_cryptex(recv, &policy.ssrc, 1));
+
+        /* creates the cloned streams for the wildcard case */
+        CHECK_OK(protect_ext_hdr_packet(snd, ssrc, 1, &packet, &len));
+        CHECK_OK(srtp_unprotect(recv, packet, &len));
+        free(packet);
+
+        policy.ssrc.type = snd_types[i];
+        CHECK_OK(srtp_update(snd, &policy));
+        policy.ssrc.type = recv_types[i];
+        CHECK_OK(srtp_update(recv, &policy));
+
+        CHECK_OK(protect_ext_hdr_packet(snd, ssrc, 2, &packet, &len));
+        CHECK(srtp_get_xtn_profile((uint8_t *)packet) == 0xc0de);
+        CHECK_OK(srtp_unprotect(recv, packet, &len));
+        free(packet);
+
+        CHECK_OK(protect_ext_hdr_packet(snd_plain, ssrc, 3, &packet, &len));
+        CHECK_RETURN(srtp_unprotect(recv, packet, &len),
+                     srtp_err_status_cryptex_err);
+        free(packet);
+
+        if (snd_types[i] == ssrc_any_outbound) {
+            /* stream created from the updated templates */
+            CHECK_OK(protect_ext_hdr_packet(snd, ssrc + 1, 1, &packet, &len));
+            CHECK(srtp_get_xtn_profile((uint8_t *)packet) == 0xc0de);
+            CHECK_OK(srtp_unprotect(recv, packet, &len));
+            free(packet);
+
+            CHECK_OK(
+                protect_ext_hdr_packet(snd_plain, ssrc + 1, 2, &packet, &len));
+            CHECK_RETURN(srtp_unprotect(recv, packet, &len),
+                         srtp_err_status_cryptex_err);
+            free(packet);
+
+            policy.ssrc.type = ssrc_any_outbound;
+            policy.enc_xtn_hdr = headers;
+            policy.enc_xtn_hdr_count = 1;
+            CHECK_RETURN(srtp_update(snd, &policy), srtp_err_status_bad_param);
+            policy.enc_xtn_hdr = NULL;
+            policy.enc_xtn_hdr_count = 0;
+        }
+
+        CHECK_OK(srtp_dealloc(snd));
+        CHECK_OK(srtp_dealloc(snd_plain));
+        CHECK_OK(srtp_dealloc(recv));
+    }
 
     return srtp_err_status_ok;
 }
