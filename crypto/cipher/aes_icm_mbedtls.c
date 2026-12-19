@@ -66,6 +66,12 @@
 #include "cipher_types.h"
 #include "cipher_test_cases.h"
 
+#if MBEDTLS_VERSION_MAJOR >= 4
+#define SRTP_AES_ICM_MBEDTLS_BLOCK_LEN 16 /* AES block, bytes */
+/* Stack buffer for a PSA implementation without in-place updates, bytes */
+#define SRTP_AES_ICM_MBEDTLS_STAGE_LEN 128
+#endif
+
 srtp_debug_module_t srtp_mod_aes_icm = {
     0,                /* debugging is off by default */
     "aes icm mbedtls" /* printable module name       */
@@ -245,6 +251,59 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_dealloc(srtp_cipher_t *c)
     return srtp_err_status_ok;
 }
 
+#if MBEDTLS_VERSION_MAJOR >= 4
+/* One AES-CTR block from a zero IV, from `in` to `out` (may be the same) */
+static psa_status_t srtp_aes_icm_mbedtls_ctr_block(
+    psa_key_id_t key_id,
+    const uint8_t in[SRTP_AES_ICM_MBEDTLS_BLOCK_LEN],
+    uint8_t out[SRTP_AES_ICM_MBEDTLS_BLOCK_LEN])
+{
+    const uint8_t iv[SRTP_AES_ICM_MBEDTLS_BLOCK_LEN] = { 0 };
+    psa_cipher_operation_t op = psa_cipher_operation_init();
+    size_t out_len = 0;
+    psa_status_t status;
+
+    status = psa_cipher_encrypt_setup(&op, key_id, PSA_ALG_CTR);
+    if (status == PSA_SUCCESS) {
+        status = psa_cipher_set_iv(&op, iv, sizeof(iv));
+    }
+    if (status == PSA_SUCCESS) {
+        status = psa_cipher_update(&op, in, SRTP_AES_ICM_MBEDTLS_BLOCK_LEN, out,
+                                   SRTP_AES_ICM_MBEDTLS_BLOCK_LEN, &out_len);
+    }
+    if (status == PSA_SUCCESS && out_len != SRTP_AES_ICM_MBEDTLS_BLOCK_LEN) {
+        status = PSA_ERROR_GENERIC_ERROR;
+    }
+    psa_cipher_abort(&op);
+    return status;
+}
+
+/*
+ * Self-test: one block encrypted in place gives the same result as out of
+ * place. A failure only means this PSA implementation does not support
+ * in-place updates; the context then uses the stack buffer.
+ */
+static srtp_err_status_t srtp_aes_icm_mbedtls_in_place_self_test(
+    psa_key_id_t key_id)
+{
+    uint8_t in_place[SRTP_AES_ICM_MBEDTLS_BLOCK_LEN] = { 0 };
+    uint8_t out_of_place[SRTP_AES_ICM_MBEDTLS_BLOCK_LEN];
+    srtp_err_status_t err = srtp_err_status_cipher_fail;
+
+    if (srtp_aes_icm_mbedtls_ctr_block(key_id, in_place, out_of_place) ==
+            PSA_SUCCESS &&
+        srtp_aes_icm_mbedtls_ctr_block(key_id, in_place, in_place) ==
+            PSA_SUCCESS &&
+        memcmp(in_place, out_of_place, sizeof(in_place)) == 0) {
+        err = srtp_err_status_ok;
+    }
+    /* keystream for this key */
+    octet_string_set_to_zero(in_place, sizeof(in_place));
+    octet_string_set_to_zero(out_of_place, sizeof(out_of_place));
+    return err;
+}
+#endif
+
 static srtp_err_status_t srtp_aes_icm_mbedtls_context_init(void *cv,
                                                            const uint8_t *key)
 {
@@ -324,6 +383,8 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_context_init(void *cv,
             debug_print(srtp_mod_aes_icm, "psa_import_key failed: %d", status);
             return srtp_err_status_init_fail;
         }
+        c->ctx->in_place = srtp_aes_icm_mbedtls_in_place_self_test(
+                               c->ctx->key_id) == srtp_err_status_ok;
     }
 #else
     errcode = mbedtls_aes_setkey_enc(c->ctx, key, key_size_in_bits);
@@ -377,6 +438,7 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_set_iv(
         }
 
         status = psa_cipher_set_iv(&c->ctx->op, c->counter.v8, 16);
+        c->ctx->block_pos = 0;
         if (status != PSA_SUCCESS) {
             debug_print(srtp_mod_aes_icm, "psa_cipher_set_iv failed: %d",
                         status);
@@ -388,6 +450,90 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_set_iv(
 
     return srtp_err_status_ok;
 }
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+/* One psa_cipher_update() of len bytes at buf: in place, or through a
+ * stack buffer (len at most SRTP_AES_ICM_MBEDTLS_STAGE_LEN) */
+static srtp_err_status_t srtp_aes_icm_mbedtls_update(srtp_aes_icm_ctx_t *c,
+                                                     unsigned char *buf,
+                                                     size_t len,
+                                                     int in_place)
+{
+    uint8_t staged[SRTP_AES_ICM_MBEDTLS_STAGE_LEN];
+    uint8_t *out = in_place ? buf : staged;
+    size_t out_len = 0;
+    psa_status_t status;
+
+    if (len == 0) {
+        return srtp_err_status_ok;
+    }
+    status = psa_cipher_update(&c->ctx->op, buf, len, out,
+                               in_place ? len : sizeof(staged), &out_len);
+    /* CTR never defers output: a short write would desync the keystream */
+    if (status != PSA_SUCCESS || out_len != len) {
+        debug_print(srtp_mod_aes_icm, "psa_cipher_update failed: %d", status);
+        psa_cipher_abort(&c->ctx->op);
+        octet_string_set_to_zero(staged, sizeof(staged));
+        return srtp_err_status_cipher_fail;
+    }
+    if (!in_place) {
+        memcpy(buf, staged, len);
+        octet_string_set_to_zero(staged, sizeof(staged)); /* plaintext */
+    }
+    return srtp_err_status_ok;
+}
+
+/* Whole blocks in place, a partial block at either end staged */
+static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt_blocks_in_place(
+    srtp_aes_icm_ctx_t *c,
+    unsigned char *buf,
+    size_t len)
+{
+    size_t head = (SRTP_AES_ICM_MBEDTLS_BLOCK_LEN - c->ctx->block_pos) %
+                  SRTP_AES_ICM_MBEDTLS_BLOCK_LEN;
+    size_t whole;
+    srtp_err_status_t err;
+
+    if (head > len) {
+        head = len;
+    }
+    whole = (len - head) / SRTP_AES_ICM_MBEDTLS_BLOCK_LEN *
+            SRTP_AES_ICM_MBEDTLS_BLOCK_LEN;
+    err = srtp_aes_icm_mbedtls_update(c, buf, head, 0);
+    if (err != srtp_err_status_ok) {
+        return err;
+    }
+    err = srtp_aes_icm_mbedtls_update(c, buf + head, whole, 1);
+    if (err != srtp_err_status_ok) {
+        return err;
+    }
+    return srtp_aes_icm_mbedtls_update(c, buf + head + whole,
+                                       len - head - whole, 0);
+}
+
+/* Everything through the stack buffer, one SRTP_AES_ICM_MBEDTLS_STAGE_LEN at
+ * a time */
+static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt_staged(
+    srtp_aes_icm_ctx_t *c,
+    unsigned char *buf,
+    size_t len)
+{
+    size_t done, n;
+    srtp_err_status_t err;
+
+    for (done = 0; done < len; done += n) {
+        n = len - done;
+        if (n > SRTP_AES_ICM_MBEDTLS_STAGE_LEN) {
+            n = SRTP_AES_ICM_MBEDTLS_STAGE_LEN;
+        }
+        err = srtp_aes_icm_mbedtls_update(c, buf + done, n, 0);
+        if (err != srtp_err_status_ok) {
+            return err;
+        }
+    }
+    return srtp_err_status_ok;
+}
+#endif
 
 /*
  * This function encrypts a buffer using AES CTR mode
@@ -407,54 +553,32 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt(void *cv,
 
 #if MBEDTLS_VERSION_MAJOR >= 4
     {
-        psa_status_t status;
-
         /*
          * libsrtp's AES-ICM interface is incremental: encrypt() may be called
          * multiple times after a single set_iv().  psa_cipher_update is called
          * repeatedly on the same operation handle to match that; the operation
          * is only finished at dealloc/set_iv-reset time via psa_cipher_abort.
          *
-         * SRTP always encrypts in place (input buffer == output buffer). The
-         * PSA spec permits overlapping in/out buffers, but TF-PSA-Crypto (the
-         * crypto backend shipped with ESP-IDF v6 / mbedTLS 4) rejects an
-         * in-place psa_cipher_update for AES-CTR on non-block-aligned lengths
-         * with PSA_ERROR_INVALID_ARGUMENT. Stage through a bounded stack buffer
-         * to keep input and output non-overlapping. AES-CTR is a stream cipher
-         * (out_len == in_len, no deferred bytes), so processing in fixed-size,
-         * block-aligned chunks preserves the keystream position across calls.
+         * SRTP encrypts in place. Some PSA drivers accept an in-place update
+         * only for whole blocks starting on a block boundary, so the whole
+         * blocks go in place and a partial block at either end through a
+         * stack buffer: at most three updates per call. Where in-place
+         * updates do not work at all (in_place is 0), everything goes through
+         * the stack buffer.
          */
-        unsigned char scratch[128]; /* block-aligned staging buffer */
-        unsigned int done = 0;
-        while (done < *enc_len) {
-            size_t out_len = 0;
-            size_t chunk = *enc_len - done;
-            if (chunk > sizeof(scratch)) {
-                chunk = sizeof(scratch);
-            }
-            status = psa_cipher_update(&c->ctx->op, buf + done, chunk, scratch,
-                                       sizeof(scratch), &out_len);
-            if (status != PSA_SUCCESS) {
-                debug_print(srtp_mod_aes_icm, "psa_cipher_update failed: %d",
-                            status);
-                psa_cipher_abort(&c->ctx->op);
-                return srtp_err_status_cipher_fail;
-            }
-            /* Stream-cipher invariant: a CTR update never defers bytes. If a
-             * backend ever buffered a partial block, the keystream would
-             * desync across chunks — fail loudly rather than corrupt data. */
-            if (out_len != chunk) {
-                debug_print2(srtp_mod_aes_icm,
-                             "psa_cipher_update short write: %zu of %zu "
-                             "(PSA backend defers stream-cipher output; "
-                             "unsupported in this wrapper)",
-                             out_len, chunk);
-                psa_cipher_abort(&c->ctx->op);
-                return srtp_err_status_cipher_fail;
-            }
-            memcpy(buf + done, scratch, out_len);
-            done += (unsigned int)out_len;
+        size_t len = *enc_len;
+        srtp_err_status_t err;
+
+        if (c->ctx->in_place) {
+            err = srtp_aes_icm_mbedtls_encrypt_blocks_in_place(c, buf, len);
+        } else {
+            err = srtp_aes_icm_mbedtls_encrypt_staged(c, buf, len);
         }
+        if (err != srtp_err_status_ok) {
+            return err;
+        }
+        c->ctx->block_pos =
+            (c->ctx->block_pos + len) % SRTP_AES_ICM_MBEDTLS_BLOCK_LEN;
     }
 #else
     {
