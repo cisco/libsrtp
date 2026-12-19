@@ -28,4 +28,13 @@ if libfuzzer.found()
     dependencies: [libfuzzer, threads],
     link_with: libsrtp3,
     install: false)
+
+  executable('roundtrip-fuzzer',
+    'roundtrip_fuzzer.c',
+    link_language: 'cpp',
+    include_directories: [config_incs, crypto_incs, srtp3_incs],
+    link_args: ['-fsanitize=fuzzer'],
+    dependencies: [libfuzzer],
+    link_with: libsrtp3,
+    install: false)
 endif

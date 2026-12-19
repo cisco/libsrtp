@@ -19,7 +19,7 @@ CRYPTOLIB = -lsrtp3
 
 .PHONY: clean
 
-all : srtp-fuzzer
+all : srtp-fuzzer roundtrip-fuzzer
 
 mt19937.o: mt19937.cpp
 	$(COMPILECXX) -c -std=c++11 mt19937.cpp -o mt19937.o
@@ -30,5 +30,10 @@ testmem.o: testmem.c
 srtp-fuzzer: fuzzer.o mt19937.o testmem.o
 	$(COMPILECXX) -L. -L.. fuzzer.o mt19937.o testmem.o $(LIBFUZZER) $(CRYPTOLIB) $(LIBS) -o srtp-fuzzer
 
+roundtrip_fuzzer.o: roundtrip_fuzzer.c
+	$(COMPILE) roundtrip_fuzzer.c -c -o roundtrip_fuzzer.o
+roundtrip-fuzzer: roundtrip_fuzzer.o
+	$(COMPILECXX) -L. -L.. roundtrip_fuzzer.o $(LIBFUZZER) $(CRYPTOLIB) $(LIBS) -o roundtrip-fuzzer
+
 clean:
-	rm -rf srtp-fuzzer *.o
+	rm -rf srtp-fuzzer roundtrip-fuzzer *.o
