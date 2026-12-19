@@ -4360,6 +4360,8 @@ srtp_err_status_t srtp_test_rtcp_gcm_not_encrypted(void)
      * An E=0 SRTCP packet is laid out as RTCP data, GCM tag, and trailer.
      * The output only needs room for the RTCP data; the extra tag-sized area
      * below is a guard that detects writes beyond the advertised capacity.
+     * The receiver leaves SRTCP confidentiality off so that it accepts the
+     * E=0 layout.
      */
     const size_t rtcp_data_len = 28;
     const size_t tag_len = 16;
@@ -4384,6 +4386,8 @@ srtp_err_status_t srtp_test_rtcp_gcm_not_encrypted(void)
     srtp_t receiver;
     CHECK_OK(srtp_policy_create(&policy));
     CHECK_OK(srtp_policy_set_profile(policy, srtp_profile_aead_aes_128_gcm));
+    CHECK_OK(srtp_policy_set_sec_serv(policy, sec_serv_conf_and_auth,
+                                      sec_serv_auth));
     CHECK_OK(
         srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_any_inbound, 0 }));
     CHECK_OK(policy_set_key(policy, test_key_gcm));

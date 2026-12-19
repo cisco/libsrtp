@@ -72,6 +72,7 @@ void srtp_protect_key_hard_limit_stays_expired(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
+void srtp_unprotect_rtcp_aead_rejects_unencrypted_srtcp(void);
 #endif
 #ifdef MBEDTLS
 void srtp_hmac_mbedtls_reinit_does_not_leak_key(void);
@@ -99,6 +100,8 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
 #ifdef HAVE_GCM
               { "srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over()",
                 srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over },
+              { "srtp_unprotect_rtcp_aead_rejects_unencrypted_srtcp()",
+                srtp_unprotect_rtcp_aead_rejects_unencrypted_srtcp },
 #endif
 #ifdef MBEDTLS
               { "srtp_hmac_mbedtls_reinit_does_not_leak_key()",
@@ -299,7 +302,9 @@ void srtp_policy_validate_rejects_oversized_auth_tag(void)
 }
 
 #ifdef HAVE_GCM
-static void create_rtcp_aead_session(srtp_t *session, uint32_t ssrc)
+static void create_rtcp_aead_session(srtp_t *session,
+                                     uint32_t ssrc,
+                                     srtp_sec_serv_t rtcp_services)
 {
     static const uint8_t key[SRTP_AES_128_KEY_LEN] = { 0 };
     static const uint8_t salt[SRTP_AEAD_SALT_LEN] = { 0 };
@@ -308,6 +313,8 @@ static void create_rtcp_aead_session(srtp_t *session, uint32_t ssrc)
     TEST_CHECK(srtp_policy_create(&policy) == srtp_err_status_ok);
     TEST_CHECK(srtp_policy_set_profile(policy, srtp_profile_aead_aes_128_gcm) ==
                srtp_err_status_ok);
+    TEST_CHECK(srtp_policy_set_sec_serv(policy, sec_serv_conf_and_auth,
+                                        rtcp_services) == srtp_err_status_ok);
     TEST_CHECK(
         srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_specific, ssrc }) ==
         srtp_err_status_ok);
@@ -333,8 +340,8 @@ void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void)
     uint32_t value;
 
     TEST_CHECK(srtp_init() == srtp_err_status_ok);
-    create_rtcp_aead_session(&sender, ssrc);
-    create_rtcp_aead_session(&receiver, ssrc);
+    create_rtcp_aead_session(&sender, ssrc, sec_serv_conf_and_auth);
+    create_rtcp_aead_session(&receiver, ssrc, sec_serv_conf_and_auth);
 
     // A sender report protected by the sender
     rtcp[0] = 0x80;
@@ -360,6 +367,49 @@ void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void)
     TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, rtcp,
                                    &rtcp_len) == srtp_err_status_ok);
     TEST_CHECK(rtcp_len == 28);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+void srtp_unprotect_rtcp_aead_rejects_unencrypted_srtcp(void)
+{
+    // Preconditions
+    const uint32_t ssrc = 0xcafebabe;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    uint8_t rtcp[64] = { 0 };
+    uint8_t srtcp[64] = { 0 };
+    size_t srtcp_len = sizeof(srtcp);
+    uint8_t out[sizeof(srtcp)] = { 0 };
+    size_t out_len = sizeof(out);
+    uint32_t value;
+
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    // The sender leaves SRTCP unencrypted, the receiver asked for encryption
+    create_rtcp_aead_session(&sender, ssrc, sec_serv_auth);
+    create_rtcp_aead_session(&receiver, ssrc, sec_serv_conf_and_auth);
+
+    // A sender report protected by the sender
+    rtcp[0] = 0x80;
+    rtcp[1] = 200;
+    rtcp[3] = 6;
+    value = htonl(ssrc);
+    memcpy(rtcp + 4, &value, sizeof(value));
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, 28, srtcp, &srtcp_len, 0) ==
+               srtp_err_status_ok);
+
+    // The E bit is clear and the report body is on the wire in the clear
+    TEST_CHECK(
+        (srtcp[srtcp_len - sizeof(srtcp_trailer_t)] & SRTCP_E_BYTE_BIT) == 0);
+    TEST_CHECK(memcmp(srtcp + octets_in_rtcp_header,
+                      rtcp + octets_in_rtcp_header,
+                      28 - octets_in_rtcp_header) == 0);
+
+    // When the receiver that configured confidentiality unprotects it
+    TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, out, &out_len) ==
+               srtp_err_status_cant_check);
 
     TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
     TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
