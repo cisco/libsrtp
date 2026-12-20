@@ -5876,6 +5876,20 @@ srtp_err_status_t srtp_test_inbound_direction(void)
     return srtp_err_status_ok;
 }
 
+static bool collision_handler_ran;
+
+static void dealloc_on_collision(srtp_event_data_t *event)
+{
+    const uint8_t *mki;
+    size_t mki_len;
+
+    CHECK(event->event == event_ssrc_collision);
+    CHECK_OK(srtp_dealloc(event->session));
+    CHECK_RETURN(srtp_event_get_mki(event, &mki, &mki_len),
+                 srtp_err_status_bad_param);
+    collision_handler_ran = true;
+}
+
 srtp_err_status_t srtp_test_outbound_direction(void)
 {
     const uint32_t ssrc = 0x12121212;
@@ -5926,12 +5940,15 @@ srtp_err_status_t srtp_test_outbound_direction(void)
         return srtp_err_status_alloc_fail;
     }
     CHECK_OK(call_srtp_protect_rtcp(sender_session, rtcp, &rtcp_len, 0));
+    collision_handler_ran = false;
+    CHECK_OK(srtp_install_event_handler(dealloc_on_collision));
     CHECK_RETURN(call_srtp_unprotect_rtcp(outbound_session, rtcp, &rtcp_len),
                  srtp_err_status_direction_mismatch);
+    CHECK_OK(srtp_install_event_handler(NULL));
+    CHECK(collision_handler_ran);
     free(rtcp);
 
     CHECK_OK(srtp_dealloc(sender_session));
-    CHECK_OK(srtp_dealloc(outbound_session));
     srtp_policy_destroy(policy);
 
     return srtp_err_status_ok;

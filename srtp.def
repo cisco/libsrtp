@@ -44,6 +44,7 @@ srtp_stream_get_packet_index
 srtp_stream_get_srtcp_index
 srtp_get_user_data
 srtp_install_event_handler
+srtp_event_get_mki
 srtp_get_version_string
 srtp_get_version
 srtp_set_debug_module

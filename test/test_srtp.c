@@ -69,6 +69,7 @@ void srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output(void);
 void srtp_calc_aead_iv_srtcp_seq_num_over_0x7FFFFFFF_bad_param(void);
 void srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number(void);
 void srtp_protect_key_hard_limit_stays_expired(void);
+void srtp_key_limit_event_reports_selected_mki(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
@@ -94,6 +95,8 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
                 srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number },
               { "srtp_protect_key_hard_limit_stays_expired()",
                 srtp_protect_key_hard_limit_stays_expired },
+              { "srtp_key_limit_event_reports_selected_mki()",
+                srtp_key_limit_event_reports_selected_mki },
               { "srtp_policy_validate_rejects_oversized_auth_tag()",
                 srtp_policy_validate_rejects_oversized_auth_tag },
 #ifdef HAVE_GCM
@@ -260,6 +263,77 @@ void srtp_protect_key_hard_limit_stays_expired(void)
     len = sizeof(packet);
     TEST_CHECK(srtp_protect(session, packet, 32, packet, &len, 0) ==
                srtp_err_status_key_expired);
+
+    TEST_CHECK(srtp_dealloc(session) == srtp_err_status_ok);
+    srtp_policy_destroy(policy);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+static const uint8_t key_limit_event_mki[] = { 0x12, 0x34 };
+
+static void check_key_limit_event_mki(srtp_event_data_t *event)
+{
+    bool *handler_called = srtp_get_user_data(event->session);
+    const uint8_t *mki = NULL;
+    size_t mki_len = 0;
+
+    *handler_called = true;
+    TEST_CHECK(event->event == event_key_hard_limit);
+    if (TEST_CHECK(srtp_event_get_mki(event, &mki, &mki_len) ==
+                   srtp_err_status_ok) &&
+        TEST_CHECK(mki_len == sizeof(key_limit_event_mki)) &&
+        TEST_CHECK(mki != NULL)) {
+        TEST_CHECK(memcmp(mki, key_limit_event_mki, mki_len) == 0);
+    }
+}
+
+void srtp_key_limit_event_reports_selected_mki(void)
+{
+    const srtp_ssrc_t ssrc = { ssrc_specific, 0xcafebabe };
+    const uint8_t first_key[SRTP_AES_128_KEY_LEN] = { 0 };
+    const uint8_t second_key[SRTP_AES_128_KEY_LEN] = { 1 };
+    const uint8_t salt[SRTP_SALT_LEN] = { 0 };
+    const uint8_t first_mki[] = { 0xab, 0xcd };
+    srtp_policy_t policy = NULL;
+    srtp_t session = NULL;
+    uint8_t packet[64] = { 0 };
+    srtp_hdr_t *hdr = (srtp_hdr_t *)packet;
+    size_t len = sizeof(packet);
+    bool handler_called = false;
+
+    TEST_ASSERT(srtp_init() == srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_create(&policy) == srtp_err_status_ok);
+    TEST_ASSERT(
+        srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80) ==
+        srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_set_ssrc(policy, ssrc) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_use_mki(policy, sizeof(key_limit_event_mki)) ==
+                srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_add_key(policy, first_key, sizeof(first_key), salt,
+                                    sizeof(salt), first_mki,
+                                    sizeof(first_mki)) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_add_key(policy, second_key, sizeof(second_key),
+                                    salt, sizeof(salt), key_limit_event_mki,
+                                    sizeof(key_limit_event_mki)) ==
+                srtp_err_status_ok);
+    TEST_ASSERT(srtp_create(&session, policy) == srtp_err_status_ok);
+
+    srtp_stream_ctx_t *stream = srtp_get_stream(session, htonl(ssrc.value));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[1].limit->num_left = 1;
+    srtp_set_user_data(session, &handler_called);
+    hdr->version = 2;
+    hdr->seq = htons(1);
+    hdr->ssrc = htonl(ssrc.value);
+
+    srtp_event_handler_func_t *previous_handler = srtp_event_handler;
+    TEST_CHECK(srtp_install_event_handler(check_key_limit_event_mki) ==
+               srtp_err_status_ok);
+    TEST_CHECK(srtp_protect(session, packet, 32, packet, &len, 1) ==
+               srtp_err_status_key_expired);
+    TEST_CHECK(handler_called);
+    TEST_CHECK(srtp_install_event_handler(previous_handler) ==
+               srtp_err_status_ok);
 
     TEST_CHECK(srtp_dealloc(session) == srtp_err_status_ok);
     srtp_policy_destroy(policy);

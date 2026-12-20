@@ -1219,6 +1219,8 @@ void *srtp_get_user_data(srtp_t ctx);
  * When an SRTP stream expires, the other streams in the same session
  * are unaffected, unless key sharing is used by that stream.  In the
  * latter case, all of the streams in the session will expire.
+ *
+ * Use srtp_event_get_mki() inside the handler to identify the master key.
  */
 typedef enum {
     event_ssrc_collision,    /**< An SSRC collision occurred.           */
@@ -1253,6 +1255,10 @@ typedef struct srtp_event_data_t {
  * srtp_event_data_t which describes the event that needs to be handled.
  * There can only be a single, global handler for all events in
  * libSRTP.
+ *
+ * Handlers run synchronously inside libSRTP calls and must return normally.
+ * Defer session changes in response to a soft key-limit event until the
+ * current call returns, since it may still be processing the packet.
  */
 typedef void(srtp_event_handler_func_t)(srtp_event_data_t *data);
 
@@ -1269,6 +1275,27 @@ typedef void(srtp_event_handler_func_t)(srtp_event_data_t *data);
  *             will be used by libSRTP to handle events.
  */
 srtp_err_status_t srtp_install_event_handler(srtp_event_handler_func_t func);
+
+/**
+ * @brief Read the MKI from a key-limit event.
+ *
+ * @param data the original event pointer supplied by libSRTP to the handler.
+ * @param mki receives the MKI bytes, or NULL when MKI is disabled.
+ * @param len receives the MKI length, or zero when MKI is disabled.
+ *
+ * Call this from the handler on the thread delivering the event. Passing a
+ * copy of the event, an application-created event, or an event pointer after
+ * its handler returns is invalid. Copy the MKI bytes before returning if they
+ * are needed later.
+ *
+ * @return
+ *    - srtp_err_status_ok if the event identifies a master key.
+ *    - srtp_err_status_bad_param if an argument is NULL or the event does not
+ *      identify a key.
+ */
+srtp_err_status_t srtp_event_get_mki(const srtp_event_data_t *data,
+                                     const uint8_t **mki,
+                                     size_t *len);
 
 /**
  * @brief Returns the version string of the library.
