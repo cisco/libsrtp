@@ -660,6 +660,8 @@ srtp_err_status_t srtp_policy_set_cryptex(srtp_policy_t policy,
  * If cryptex is enabled as well, RFC 6904 is skipped for packets that use
  * cryptex. srtp_policy_validate() rejects this combination for
  * ssrc_any_outbound.
+ * If the RTP security services do not include confidentiality, the extensions
+ * are left in the clear (RFC 6904 section 3.2).
  *
  * @return
  *    - srtp_err_status_ok if ID was added.

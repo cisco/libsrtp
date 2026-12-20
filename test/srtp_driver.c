@@ -158,6 +158,7 @@ srtp_err_status_t srtp_test_cryptex_csrc_but_no_extension_header(void);
 srtp_err_status_t srtp_test_cryptex_disable(void);
 srtp_err_status_t srtp_test_cryptex_null_cipher(void);
 srtp_err_status_t srtp_test_cryptex_and_enc_xtn_hdr(void);
+srtp_err_status_t srtp_test_enc_xtn_hdr_without_confidentiality(void);
 srtp_err_status_t srtp_test_cryptex_not_in_place_distinct_buffer(void);
 
 srtp_err_status_t srtp_test_missing_session_keys(void);
@@ -1059,6 +1060,15 @@ int main(int argc, char *argv[])
 
         printf("testing cryptex_and_enc_xtn_hdr()...");
         if (srtp_test_cryptex_and_enc_xtn_hdr() == srtp_err_status_ok) {
+            printf("passed\n");
+        } else {
+            printf("failed\n");
+            exit(1);
+        }
+
+        printf("testing enc_xtn_hdr_without_confidentiality()...");
+        if (srtp_test_enc_xtn_hdr_without_confidentiality() ==
+            srtp_err_status_ok) {
             printf("passed\n");
         } else {
             printf("failed\n");
@@ -3844,6 +3854,97 @@ srtp_err_status_t srtp_test_cryptex_and_enc_xtn_hdr(void)
         CHECK_OK(srtp_dealloc(snd_enc));
         CHECK_OK(srtp_dealloc(recv_both));
         CHECK_OK(srtp_dealloc(recv_cryptex));
+    }
+
+    return srtp_err_status_ok;
+}
+
+static srtp_err_status_t create_enc_xtn_hdr_session(
+    srtp_t *session,
+    srtp_profile_t profile,
+    srtp_sec_serv_t rtp_sec_serv,
+    srtp_sec_serv_t rtcp_sec_serv)
+{
+    srtp_policy_t policy;
+    CHECK_OK(srtp_policy_create(&policy));
+    CHECK_OK(srtp_policy_set_profile(policy, profile));
+    CHECK_OK(srtp_policy_set_ssrc(policy,
+                                  (srtp_ssrc_t){ ssrc_specific, 0xcafebabe }));
+    CHECK_OK(srtp_policy_set_sec_serv(policy, rtp_sec_serv, rtcp_sec_serv));
+    CHECK_OK(policy_set_key(policy, test_key));
+    CHECK_OK(srtp_policy_add_enc_hdr_xtnd_id(policy, 1));
+    CHECK_OK(srtp_create(session, policy));
+    srtp_policy_destroy(policy);
+    return srtp_err_status_ok;
+}
+
+/*
+ * RFC 6904 section 3.2: the header extension keystream of a NULL encryption
+ * transform is all-zero, so a stream without confidentiality must leave the
+ * extension elements in the clear, like the null cipher profiles do.
+ */
+srtp_err_status_t srtp_test_enc_xtn_hdr_without_confidentiality(void)
+{
+    // clang-format off
+    /* One byte header extension, element 1 carries the two octets abcd. */
+    const char *ref =
+        "900f1238"
+        "decafbad"
+        "cafebabe"
+        "bede0001"
+        "11abcd00"
+        "abababab"
+        "abababab";
+    // clang-format on
+    const struct {
+        srtp_profile_t profile;
+        srtp_sec_serv_t rtp_sec_serv;
+        srtp_sec_serv_t rtcp_sec_serv;
+        bool encrypted;
+        bool tagged;
+    } cases[] = {
+        { srtp_profile_aes128_cm_sha1_80, sec_serv_conf_and_auth,
+          sec_serv_conf_and_auth, true, true },
+        { srtp_profile_aes128_cm_sha1_80, sec_serv_auth, sec_serv_auth, false,
+          true },
+        { srtp_profile_aes128_cm_sha1_80, sec_serv_none, sec_serv_auth, false,
+          false },
+        { srtp_profile_null_sha1_80, sec_serv_auth, sec_serv_auth, false,
+          true },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        srtp_t srtp_snd, srtp_recv;
+        uint8_t reference[1400];
+        uint8_t packet[1400];
+        size_t ref_len =
+            hex_string_to_octet_string(reference, ref, sizeof(reference)) / 2;
+        size_t len = ref_len;
+        /* First extension element's data. */
+        size_t xtn_data = 12 + 4 * (reference[0] & 0x0f) + 5;
+
+        CHECK_OK(create_enc_xtn_hdr_session(&srtp_snd, cases[i].profile,
+                                            cases[i].rtp_sec_serv,
+                                            cases[i].rtcp_sec_serv));
+        CHECK_OK(create_enc_xtn_hdr_session(&srtp_recv, cases[i].profile,
+                                            cases[i].rtp_sec_serv,
+                                            cases[i].rtcp_sec_serv));
+
+        memcpy(packet, reference, ref_len);
+        CHECK_OK(call_srtp_protect(srtp_snd, packet, &len, 0));
+        CHECK(cases[i].tagged ? len > ref_len : len == ref_len);
+        if (cases[i].encrypted) {
+            CHECK(memcmp(packet + xtn_data, reference + xtn_data, 2) != 0);
+        } else {
+            CHECK_BUFFER_EQUAL(packet, reference, ref_len);
+        }
+
+        CHECK_OK(call_srtp_unprotect(srtp_recv, packet, &len));
+        CHECK(len == ref_len);
+        CHECK_BUFFER_EQUAL(packet, reference, len);
+
+        CHECK_OK(srtp_dealloc(srtp_snd));
+        CHECK_OK(srtp_dealloc(srtp_recv));
     }
 
     return srtp_err_status_ok;
