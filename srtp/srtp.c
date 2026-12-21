@@ -1828,6 +1828,58 @@ srtp_err_status_t srtp_install_event_handler(srtp_event_handler_func_t func)
     return srtp_err_status_ok;
 }
 
+typedef struct {
+    srtp_event_data_t pub;
+    bool has_key_info;
+    uint8_t mki[SRTP_MAX_MKI_LEN];
+    size_t mki_len;
+} srtp_event_data_internal_t;
+
+srtp_err_status_t srtp_event_get_mki(const srtp_event_data_t *data,
+                                     const uint8_t **mki,
+                                     size_t *len)
+{
+    if (data == NULL || mki == NULL || len == NULL) {
+        return srtp_err_status_bad_param;
+    }
+
+    /* The original event pointer points to the first member of the record. */
+    const srtp_event_data_internal_t *record =
+        (const srtp_event_data_internal_t *)data;
+    if (!record->has_key_info) {
+        return srtp_err_status_bad_param;
+    }
+
+    *mki = record->mki_len != 0 ? record->mki : NULL;
+    *len = record->mki_len;
+    return srtp_err_status_ok;
+}
+
+static void srtp_handle_event(srtp_ctx_t *ctx,
+                              const srtp_stream_ctx_t *stream,
+                              uint32_t ssrc,
+                              srtp_event_t event,
+                              const srtp_session_keys_t *keys)
+{
+    if (srtp_event_handler == NULL) {
+        return;
+    }
+
+    srtp_event_data_internal_t data;
+    data.pub.session = ctx;
+    data.pub.ssrc = ntohl(ssrc);
+    data.pub.event = event;
+    data.has_key_info = keys != NULL;
+    data.mki_len = 0;
+    if (keys != NULL && stream->use_mki && keys->mki_id != NULL) {
+        /* The policy validates mki_size against SRTP_MAX_MKI_LEN. */
+        data.mki_len = stream->mki_size;
+        memcpy(data.mki, keys->mki_id, data.mki_len);
+    }
+
+    srtp_event_handler(&data.pub);
+}
+
 /*
  * Check if the given extension header id is / should be encrypted.
  * Returns true if yes, otherwise false.
@@ -2191,11 +2243,13 @@ static srtp_err_status_t srtp_protect_aead(srtp_ctx_t *ctx,
     case srtp_key_event_normal:
         break;
     case srtp_key_event_hard_limit:
-        srtp_handle_event(ctx, stream, event_key_hard_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
         return srtp_err_status_key_expired;
     case srtp_key_event_soft_limit:
     default:
-        srtp_handle_event(ctx, stream, event_key_soft_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
         break;
     }
 
@@ -2539,10 +2593,12 @@ static srtp_err_status_t srtp_unprotect_aead(srtp_ctx_t *ctx,
     case srtp_key_event_normal:
         break;
     case srtp_key_event_soft_limit:
-        srtp_handle_event(ctx, stream, event_key_soft_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
         break;
     case srtp_key_event_hard_limit:
-        srtp_handle_event(ctx, stream, event_key_hard_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
         return srtp_err_status_key_expired;
     default:
         break;
@@ -2737,7 +2793,8 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
         if (stream->direction == dir_unknown) {
             stream->direction = dir_srtp_sender;
         } else {
-            srtp_handle_event(ctx, stream, event_ssrc_collision);
+            srtp_handle_event(ctx, stream, stream->ssrc, event_ssrc_collision,
+                              NULL);
             return srtp_err_status_direction_mismatch;
         }
     }
@@ -2765,10 +2822,12 @@ srtp_err_status_t srtp_protect(srtp_t ctx,
     case srtp_key_event_normal:
         break;
     case srtp_key_event_soft_limit:
-        srtp_handle_event(ctx, stream, event_key_soft_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
         break;
     case srtp_key_event_hard_limit:
-        srtp_handle_event(ctx, stream, event_key_hard_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
         return srtp_err_status_key_expired;
     default:
         break;
@@ -3089,7 +3148,8 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
      * mode 3) packets must not also skip collision detection.
      */
     if (!from_template && stream->direction == dir_srtp_sender) {
-        srtp_handle_event(ctx, stream, event_ssrc_collision);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_ssrc_collision,
+                          NULL);
         return srtp_err_status_direction_mismatch;
     }
 
@@ -3322,10 +3382,12 @@ srtp_err_status_t srtp_unprotect(srtp_t ctx,
     case srtp_key_event_normal:
         break;
     case srtp_key_event_soft_limit:
-        srtp_handle_event(ctx, stream, event_key_soft_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
         break;
     case srtp_key_event_hard_limit:
-        srtp_handle_event(ctx, stream, event_key_hard_limit);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
         return srtp_err_status_key_expired;
     default:
         break;
@@ -4449,7 +4511,8 @@ srtp_err_status_t srtp_protect_rtcp(srtp_t ctx,
         if (stream->direction == dir_unknown) {
             stream->direction = dir_srtp_sender;
         } else {
-            srtp_handle_event(ctx, stream, event_ssrc_collision);
+            srtp_handle_event(ctx, stream, stream->ssrc, event_ssrc_collision,
+                              NULL);
             return srtp_err_status_direction_mismatch;
         }
     }
@@ -4687,7 +4750,8 @@ srtp_err_status_t srtp_unprotect_rtcp(srtp_t ctx,
      * those functions.
      */
     if (stream->direction == dir_srtp_sender) {
-        srtp_handle_event(ctx, stream, event_ssrc_collision);
+        srtp_handle_event(ctx, stream, stream->ssrc, event_ssrc_collision,
+                          NULL);
         return srtp_err_status_direction_mismatch;
     }
 
