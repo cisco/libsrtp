@@ -5158,7 +5158,7 @@ srtp_err_status_t get_protect_trailer_length(srtp_t session,
     struct get_protect_trailer_length_data data = { false, false, 0, is_rtp,
                                                     mki_index };
 
-    if (session == NULL) {
+    if (session == NULL || length == NULL) {
         return srtp_err_status_bad_param;
     }
 
