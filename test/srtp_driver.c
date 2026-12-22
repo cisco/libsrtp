@@ -6279,6 +6279,16 @@ srtp_err_status_t srtp_test_protect_trailer_length(void)
     }
 #endif // HAVE_GCM
 
+    status = srtp_get_protect_trailer_length(srtp_send, 0, NULL);
+    if (status != srtp_err_status_bad_param) {
+        return srtp_err_status_fail;
+    }
+
+    status = srtp_get_protect_rtcp_trailer_length(srtp_send, 0, NULL);
+    if (status != srtp_err_status_bad_param) {
+        return srtp_err_status_fail;
+    }
+
     srtp_dealloc(srtp_send);
     srtp_dealloc(srtp_send_mki);
 #ifdef HAVE_GCM
