@@ -4262,6 +4262,8 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
     size_t tmp_len;
     uint32_t seq_num;
     v128_t iv;
+    bool e_bit_in_packet;          /* E-bit was found in the packet */
+    bool sec_serv_confidentiality; /* whether confidentiality was requested */
 
     /* get tag length from stream context */
     tag_len = srtp_auth_get_tag_length(session_keys->rtcp_auth);
@@ -4278,6 +4280,14 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
     /* This would need to be modified for optional mikey data */
     trailer_p = srtcp + srtcp_len - sizeof(srtcp_trailer_t) - stream->mki_size;
     memcpy(&trailer, trailer_p, sizeof(trailer));
+
+    sec_serv_confidentiality = stream->rtcp_services == sec_serv_conf ||
+                               stream->rtcp_services == sec_serv_conf_and_auth;
+
+    e_bit_in_packet = (*trailer_p & SRTCP_E_BYTE_BIT) == SRTCP_E_BYTE_BIT;
+    if (e_bit_in_packet != sec_serv_confidentiality) {
+        return srtp_err_status_cant_check;
+    }
 
     /*
      * We pass the tag down to the cipher when doing GCM mode
@@ -4325,7 +4335,7 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
     /*
      * Set the AAD for GCM mode
      */
-    if (*trailer_p & SRTCP_E_BYTE_BIT) {
+    if (sec_serv_confidentiality) {
         /*
          * If payload encryption is enabled, then the AAD consist of
          * the RTCP header and the seq# at the end of the packet
@@ -4359,7 +4369,7 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
     }
 
     /* if we're decrypting, exor keystream into the message */
-    if (*trailer_p & SRTCP_E_BYTE_BIT) {
+    if (sec_serv_confidentiality) {
         size_t out_len = *rtcp_len - enc_start;
         status =
             srtp_cipher_decrypt(session_keys->rtcp_cipher, srtcp + enc_start,
