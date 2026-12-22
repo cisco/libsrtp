@@ -649,7 +649,12 @@ static srtp_err_status_t srtp_stream_alloc(srtp_stream_ctx_t **str_ptr,
         }
     }
 
-    if (p->enc_xtn_hdr_count > 0) {
+    /*
+     * RFC 6904 section 3.2: the header extension keystream of a NULL
+     * encryption transform is all-zero, so without confidentiality the
+     * extensions are left in the clear (as for the null cipher profiles).
+     */
+    if (p->enc_xtn_hdr_count > 0 && (p->rtp.sec_serv & sec_serv_conf)) {
         srtp_cipher_type_id_t enc_xtn_hdr_cipher_type;
         size_t enc_xtn_hdr_cipher_key_len;
 
