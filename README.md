@@ -134,7 +134,7 @@ stream context to protect the RTP and RTCP stream that it is
 originating. The typedef `srtp_t` points to a structure holding all of
 the state associated with an SRTP session. There can be multiple
 stream contexts associated with a single `srtp_t`. A stream context
-cannot exist indepent from an `srtp_t`, though of course an `srtp_t` can
+cannot exist independent from an `srtp_t`, though of course an `srtp_t` can
 be created that contains only a single stream context. A device
 participating in an SRTP session must have a stream context for each
 source in that session, so that it can process the data that it
@@ -202,7 +202,7 @@ SRTP (as defined in [RFC 3711](https://tools.ietf.org/html/rfc3711)). Some of th
 features can be selected (or de-selected) at run time by setting an
 appropriate policy using an `srtp_policy_t` handle.
 Some other behaviors of the protocol can be adapted by defining an
-approriate event handler for the exceptional events; see the SRTPevents
+appropriate event handler for the exceptional events; see the SRTPevents
 section in the generated documentation.
 
 Some options that are described in the SRTP specification are not
@@ -544,7 +544,7 @@ thanks to Fredrik Thulin, Brian Weis, Mark Baugher, Jeff Chan, Bill
 Simon, Douglas Smith, Bill May, Richard Preistley, Joe Tardo and
 others for contributions, comments, and corrections.
 
-This reference material, when applicable, in this documenation was generated
+This reference material, when applicable, in this documentation was generated
 using the doxygen utility for automatic documentation of source code.
 
 Copyright 2001-2005 by David A. McGrew, Cisco Systems, Inc.
