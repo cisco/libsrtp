@@ -122,11 +122,11 @@ static srtp_err_status_t srtp_null_cipher_encrypt(void *cv,
                                                   size_t *dst_len)
 {
     (void)cv;
-    if (src != dst) {
-        if (*dst_len < src_len) {
-            return srtp_err_status_buffer_small;
-        }
-        memcpy(dst, src, src_len);
+    if (*dst_len < src_len) {
+        return srtp_err_status_buffer_small;
+    }
+    if (src != dst && src_len > 0) {
+        memmove(dst, src, src_len);
     }
     *dst_len = src_len;
     return srtp_err_status_ok;

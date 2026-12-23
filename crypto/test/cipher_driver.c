@@ -253,6 +253,26 @@ int main(int argc, char *argv[])
         cipher_driver_test_throughput(c);
     }
     if (do_validation) {
+        uint8_t buf[16] = {
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+        };
+        size_t dst_len = 4;
+        status = srtp_cipher_encrypt(c, buf, 8, buf, &dst_len);
+        CHECK_RETURN(status, srtp_err_status_buffer_small);
+
+        dst_len = 0;
+        status = srtp_cipher_encrypt(c, NULL, 0, buf, &dst_len);
+        CHECK_OK(status);
+        CHECK(dst_len == 0);
+
+        dst_len = 14;
+        status = srtp_cipher_encrypt(c, buf, 8, buf + 2, &dst_len);
+        CHECK_OK(status);
+        CHECK(dst_len == 8);
+        for (size_t i = 0; i < 8; i++) {
+            CHECK(buf[i + 2] == i);
+        }
+
         status = cipher_driver_test_buffering(c);
         CHECK_OK(status);
     }
