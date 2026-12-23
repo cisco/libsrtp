@@ -64,6 +64,8 @@ void test_bswap(void);
 
 void test_set_to_zero(void);
 
+void test_bitvector_left_shift(void);
+
 int main(void)
 {
     /*
@@ -133,6 +135,7 @@ int main(void)
 
     test_bswap();
     test_set_to_zero();
+    test_bitvector_left_shift();
 
     return 0;
 }
@@ -223,4 +226,39 @@ void test_set_to_zero(void)
         }
     }
 #undef BUFFER_SIZE
+}
+
+void test_bitvector_left_shift(void)
+{
+    bitvector_t bv;
+    size_t i;
+
+    if (!bitvector_alloc(&bv, 128)) {
+        fprintf(stderr, "bitvector_alloc failed\n");
+        abort();
+    }
+
+    bitvector_set_bit(&bv, 0);
+    bitvector_set_bit(&bv, 127);
+    bitvector_left_shift(&bv, 128);
+    for (i = 0; i < 128; i++) {
+        if (bitvector_get_bit(&bv, i) != 0) {
+            fprintf(stderr, "bit %zu not zero after full shift\n", i);
+            abort();
+        }
+    }
+
+#if SIZE_MAX > UINT32_MAX
+    bitvector_set_bit(&bv, 0);
+    bitvector_set_bit(&bv, 127);
+    bitvector_left_shift(&bv, (size_t)1 << 32);
+    for (i = 0; i < 128; i++) {
+        if (bitvector_get_bit(&bv, i) != 0) {
+            fprintf(stderr, "bit %zu not zero after 64-bit shift\n", i);
+            abort();
+        }
+    }
+#endif
+
+    bitvector_dealloc(&bv);
 }
