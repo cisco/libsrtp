@@ -68,6 +68,9 @@ srtp_err_status_t cipher_driver_test_api(srtp_cipher_type_t *ct,
                                          size_t key_len,
                                          size_t tag_len);
 
+srtp_err_status_t cipher_driver_test_segment_limit(srtp_cipher_type_t *ct,
+                                                   size_t key_len);
+
 srtp_err_status_t cipher_driver_test_multi_aes_icm_128(void);
 #ifdef HAVE_GCM
 srtp_err_status_t cipher_driver_test_multi_aes_gcm_128(void);
@@ -232,6 +235,8 @@ int main(int argc, char *argv[])
 #endif
         cipher_driver_test_api(&srtp_aes_icm_128,
                                SRTP_AES_ICM_128_KEY_LEN_WSALT, 0);
+        cipher_driver_test_segment_limit(&srtp_aes_icm_128,
+                                         SRTP_AES_ICM_128_KEY_LEN_WSALT);
 #ifdef HAVE_GCM
         cipher_driver_test_api(&srtp_aes_gcm_128,
                                SRTP_AES_GCM_128_KEY_LEN_WSALT, 16);
@@ -533,6 +538,97 @@ srtp_err_status_t cipher_driver_test_api(srtp_cipher_type_t *ct,
 
     status = srtp_cipher_dealloc(c);
     CHECK_OK(status);
+
+    printf("passed\n");
+
+    return srtp_err_status_ok;
+}
+
+srtp_err_status_t cipher_driver_test_segment_limit(srtp_cipher_type_t *ct,
+                                                   size_t key_len)
+{
+    /*
+     * The low 16 bits of the AES-ICM counter are the block index, so one
+     * keystream segment is 0xffff blocks long. Asking for more keystream
+     * than that would repeat octets another packet index already used.
+     */
+    const size_t segment_len = 0xffff * 16;
+    srtp_err_status_t status;
+    srtp_cipher_t *c = NULL;
+    uint8_t *buffer;
+    size_t len;
+    size_t done;
+
+    /* clang-format off */
+    uint8_t test_key[48] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+        0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+    };
+    uint8_t iv[16] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x12, 0x34, 0x00, 0x00,
+    };
+    /* clang-format on */
+
+    printf("testing keystream segment limit for %s...", ct->description);
+    fflush(stdout);
+
+    if (key_len > sizeof(test_key)) {
+        return srtp_err_status_bad_param;
+    }
+
+    buffer = (uint8_t *)srtp_crypto_alloc(segment_len + 1);
+    if (buffer == NULL) {
+        return srtp_err_status_alloc_fail;
+    }
+
+    status = srtp_cipher_type_alloc(ct, &c, key_len, 0);
+    CHECK_OK(status);
+
+    status = srtp_cipher_init(c, test_key);
+    CHECK_OK(status);
+
+    /*
+     * A whole segment still fits the block index, so none of it may be
+     * refused. NSS caps how much one PK11_CipherOp will take, so walk the
+     * segment in block aligned steps rather than asking for all of it at
+     * once.
+     */
+    status = srtp_cipher_set_iv(c, iv, srtp_direction_encrypt);
+    CHECK_OK(status);
+    done = 0;
+    while (done < segment_len) {
+        size_t step = segment_len - done;
+        if (step > 0x1000) {
+            step = 0x1000;
+        }
+        len = step;
+        status = srtp_cipher_encrypt(c, buffer, step, buffer, &len);
+        CHECK_OK(status);
+        CHECK(len == step);
+        done += step;
+    }
+
+    /* the segment is spent, so the next octet has to be refused */
+    len = 1;
+    status = srtp_cipher_encrypt(c, buffer, 1, buffer, &len);
+    CHECK_RETURN(status, srtp_err_status_terminus);
+
+    /* and so does a single request that is longer than a segment */
+    status = srtp_cipher_set_iv(c, iv, srtp_direction_encrypt);
+    CHECK_OK(status);
+    len = segment_len + 1;
+    status = srtp_cipher_encrypt(c, buffer, segment_len + 1, buffer, &len);
+    CHECK_RETURN(status, srtp_err_status_terminus);
+
+    status = srtp_cipher_dealloc(c);
+    CHECK_OK(status);
+
+    srtp_crypto_free(buffer);
 
     printf("passed\n");
 

@@ -387,6 +387,9 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_set_iv(
     debug_print(srtp_mod_aes_icm, "set_counter: %s",
                 v128_hex_string(&c->counter));
 
+    /* a new keystream segment starts at block index zero */
+    c->keystream_len = 0;
+
     status = psa_cipher_abort(&c->ctx->op);
     if (status != PSA_SUCCESS) {
         debug_print(srtp_mod_aes_icm, "abort error: %d", status);
@@ -441,6 +444,11 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt(void *cv,
         return srtp_err_status_buffer_small;
     }
 
+    /* check that there is enough segment left */
+    if (src_len > SRTP_AES_ICM_MAX_KEYSTREAM_LEN - c->keystream_len) {
+        return srtp_err_status_terminus;
+    }
+
     /*
       psa_cipher_update can write to all of the output buffer it is given, not
       only the encrypted data, so limit it to the length of the input.
@@ -455,6 +463,7 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt(void *cv,
     }
 
     *dst_len = out_len;
+    c->keystream_len += src_len;
     debug_print(srtp_mod_aes_icm, "encrypted: %s",
                 srtp_octet_string_hex_string(dst, *dst_len));
 
