@@ -309,7 +309,7 @@ void bitvector_set_to_zero(bitvector_t *x)
 
 void bitvector_left_shift(bitvector_t *x, size_t shift)
 {
-    if ((uint32_t)shift >= x->length) {
+    if (shift >= x->length) {
         bitvector_set_to_zero(x);
         return;
     }
