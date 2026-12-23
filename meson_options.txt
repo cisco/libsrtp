@@ -6,6 +6,10 @@ option('log-file', type : 'string', value : '',
   description : 'Write logging output into this file')
 option('crypto-library', type: 'combo', choices : ['none', 'openssl', 'nss', 'mbedtls'], value : 'none',
   description : 'What external crypto library to leverage, if any (OpenSSL, NSS, or mbedtls)')
+option('mbedtls-hmac-precompute', type : 'boolean', value : false,
+  description : 'mbedTLS 4: hash the HMAC pad states once per key')
+option('mbedtls-aes-icm-in-place', type : 'boolean', value : false,
+  description : 'mbedTLS 4: encrypt whole AES-ICM blocks in place')
 option('crypto-library-kdf', type : 'feature', value : 'auto',
   description : 'Use the external crypto library for Key Derivation Function support')
 option('fuzzer', type : 'feature', value : 'disabled',

@@ -109,6 +109,12 @@ if(ENABLE_MBEDTLS)
   set(GCM ${ENABLE_MBEDTLS} CACHE BOOL INTERNAL)
 endif()
 
+# mbedTLS 4 (PSA) only; the defaults keep a PSA MAC operation per packet and
+# 128-byte cipher updates. See crypto/hash/hmac_mbedtls.c and
+# crypto/cipher/aes_icm_mbedtls.c for what each costs.
+set(SRTP_MBEDTLS_HMAC_PRECOMPUTE OFF CACHE BOOL "mbedTLS 4: hash the HMAC pad states once per key")
+set(SRTP_MBEDTLS_AES_ICM_IN_PLACE OFF CACHE BOOL "mbedTLS 4: encrypt whole AES-ICM blocks in place")
+
 if(ENABLE_NSS)
   if(ENABLE_OPENSSL OR ENABLE_MBEDTLS)
     message(FATAL_ERROR "ssl conflict. can not enable nss and openssl or mbedtls simultaneously.")

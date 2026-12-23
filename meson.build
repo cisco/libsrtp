@@ -169,6 +169,12 @@ elif crypto_library == 'mbedtls'
   endif
   cdata.set('GCM', true)
   cdata.set('MBEDTLS', true)
+  if get_option('mbedtls-hmac-precompute')
+    cdata.set('SRTP_MBEDTLS_HMAC_PRECOMPUTE', 1)
+  endif
+  if get_option('mbedtls-aes-icm-in-place')
+    cdata.set('SRTP_MBEDTLS_AES_ICM_IN_PLACE', 1)
+  endif
   cdata.set('USE_EXTERNAL_CRYPTO', true)
   use_mbedtls = true
   # TODO(RLB): Use NSS for KDF
