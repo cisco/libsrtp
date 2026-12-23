@@ -27,6 +27,12 @@
 /* Define this to use AES-GCM. */
 #cmakedefine GCM 1
 
+/* mbedTLS 4: hash the HMAC pad states once per key. */
+#cmakedefine SRTP_MBEDTLS_HMAC_PRECOMPUTE 1
+
+/* mbedTLS 4: encrypt whole AES-ICM blocks in place. */
+#cmakedefine SRTP_MBEDTLS_AES_ICM_IN_PLACE 1
+
 /* Define if building for a CISC machine (e.g. Intel). */
 #define CPU_CISC 1
 
