@@ -19,6 +19,7 @@ srtp_policy_get_profile
 srtp_policy_set_sec_serv
 srtp_policy_use_mki
 srtp_policy_get_mki_length
+srtp_policy_set_rcc_mode_tx_rate
 srtp_policy_add_key
 srtp_policy_remove_keys
 srtp_policy_set_window_size
