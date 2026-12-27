@@ -70,6 +70,7 @@ void srtp_calc_aead_iv_srtcp_seq_num_over_0x7FFFFFFF_bad_param(void);
 void srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number(void);
 void srtp_protect_key_hard_limit_stays_expired(void);
 void srtp_key_limit_event_reports_selected_mki(void);
+void srtp_rtcp_key_hard_limit_stays_expired(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
@@ -97,6 +98,8 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
                 srtp_protect_key_hard_limit_stays_expired },
               { "srtp_key_limit_event_reports_selected_mki()",
                 srtp_key_limit_event_reports_selected_mki },
+              { "srtp_rtcp_key_hard_limit_stays_expired()",
+                srtp_rtcp_key_hard_limit_stays_expired },
               { "srtp_policy_validate_rejects_oversized_auth_tag()",
                 srtp_policy_validate_rejects_oversized_auth_tag },
 #ifdef HAVE_GCM
@@ -337,6 +340,87 @@ void srtp_key_limit_event_reports_selected_mki(void)
 
     TEST_CHECK(srtp_dealloc(session) == srtp_err_status_ok);
     srtp_policy_destroy(policy);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+/*
+ * The key usage limit covers SRTCP as well, so the SRTCP paths have to spend
+ * the master key budget and stop once the hard limit is reached.
+ */
+static void rtcp_key_hard_limit_case(srtp_profile_t profile)
+{
+    const uint32_t ssrc = 0xcafebabe;
+    const size_t key_len = srtp_profile_get_master_key_length(profile);
+    const size_t salt_len = srtp_profile_get_master_salt_length(profile);
+    uint8_t key[SRTP_MAX_KEY_LEN] = { 0 };
+    srtp_policy_t policy = NULL;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    srtp_stream_ctx_t *stream;
+    uint8_t rtcp[64] = { 0 };
+    uint8_t srtcp[64] = { 0 };
+    uint8_t out[64] = { 0 };
+    size_t srtcp_len = sizeof(srtcp);
+    size_t out_len;
+    uint32_t value;
+
+    TEST_ASSERT(srtp_policy_create(&policy) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_set_profile(policy, profile) == srtp_err_status_ok);
+    TEST_ASSERT(
+        srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_specific, ssrc }) ==
+        srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_add_key(policy, key, key_len, key + key_len,
+                                    salt_len, NULL, 0) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_create(&sender, policy) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_create(&receiver, policy) == srtp_err_status_ok);
+    srtp_policy_destroy(policy);
+
+    /* a sender report the receiver will accept */
+    rtcp[0] = 0x80;
+    rtcp[1] = 200;
+    rtcp[3] = 6;
+    value = htonl(ssrc);
+    memcpy(rtcp + 4, &value, sizeof(value));
+    TEST_ASSERT(srtp_protect_rtcp(sender, rtcp, 28, srtcp, &srtcp_len, 0) ==
+                srtp_err_status_ok);
+
+    /* with one packet left on the receiver's key, that report is refused */
+    stream = srtp_get_stream(receiver, htonl(ssrc));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+
+    out_len = sizeof(out);
+    TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, out, &out_len) ==
+               srtp_err_status_key_expired);
+    out_len = sizeof(out);
+    TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, out, &out_len) ==
+               srtp_err_status_key_expired);
+
+    /* and the sender stops emitting SRTCP on the same key */
+    stream = srtp_get_stream(sender, htonl(ssrc));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+
+    srtcp_len = sizeof(srtcp);
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, 28, srtcp, &srtcp_len, 0) ==
+               srtp_err_status_key_expired);
+    srtcp_len = sizeof(srtcp);
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, 28, srtcp, &srtcp_len, 0) ==
+               srtp_err_status_key_expired);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+}
+
+void srtp_rtcp_key_hard_limit_stays_expired(void)
+{
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+
+    rtcp_key_hard_limit_case(srtp_profile_aes128_cm_sha1_80);
+#ifdef HAVE_GCM
+    rtcp_key_hard_limit_case(srtp_profile_aead_aes_128_gcm);
+#endif
+
     TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
 }
 
