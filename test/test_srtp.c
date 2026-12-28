@@ -70,9 +70,11 @@ void srtp_calc_aead_iv_srtcp_seq_num_over_0x7FFFFFFF_bad_param(void);
 void srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number(void);
 void srtp_protect_key_hard_limit_stays_expired(void);
 void srtp_key_limit_event_reports_selected_mki(void);
+void srtp_rtcp_key_hard_limit_expires(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
+void srtp_rtcp_aead_key_hard_limit_expires(void);
 #endif
 #ifdef MBEDTLS
 void srtp_hmac_mbedtls_reinit_does_not_leak_key(void);
@@ -97,11 +99,15 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
                 srtp_protect_key_hard_limit_stays_expired },
               { "srtp_key_limit_event_reports_selected_mki()",
                 srtp_key_limit_event_reports_selected_mki },
+              { "srtp_rtcp_key_hard_limit_expires()",
+                srtp_rtcp_key_hard_limit_expires },
               { "srtp_policy_validate_rejects_oversized_auth_tag()",
                 srtp_policy_validate_rejects_oversized_auth_tag },
 #ifdef HAVE_GCM
               { "srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over()",
                 srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over },
+              { "srtp_rtcp_aead_key_hard_limit_expires()",
+                srtp_rtcp_aead_key_hard_limit_expires },
 #endif
 #ifdef MBEDTLS
               { "srtp_hmac_mbedtls_reinit_does_not_leak_key()",
@@ -340,6 +346,73 @@ void srtp_key_limit_event_reports_selected_mki(void)
     TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
 }
 
+void srtp_rtcp_key_hard_limit_expires(void)
+{
+    // Preconditions
+    const uint32_t ssrc_value = 0xcafebabe;
+    const uint8_t key[SRTP_AES_ICM_128_KEY_LEN_WSALT] = { 0 };
+    const srtp_ssrc_t ssrc = { ssrc_specific, ssrc_value };
+    const size_t rtcp_len = 28;
+    srtp_policy_t policy = NULL;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    srtp_stream_ctx_t *stream;
+    uint8_t rtcp[128] = { 0 };
+    uint8_t srtcp[128];
+    uint8_t out[128];
+    srtcp_hdr_t *hdr = (srtcp_hdr_t *)rtcp;
+    size_t srtcp_len = sizeof(srtcp);
+    size_t len;
+
+    // Given a sender and a receiver sharing one master key
+    TEST_ASSERT(srtp_init() == srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_create(&policy) == srtp_err_status_ok);
+    TEST_ASSERT(
+        srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80) ==
+        srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_set_ssrc(policy, ssrc) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_policy_add_key(policy, key, SRTP_AES_128_KEY_LEN,
+                                    key + SRTP_AES_128_KEY_LEN, SRTP_SALT_LEN,
+                                    NULL, 0) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_create(&sender, policy) == srtp_err_status_ok);
+    TEST_ASSERT(srtp_create(&receiver, policy) == srtp_err_status_ok);
+
+    hdr->version = 2;
+    hdr->pt = 200; /* sender report */
+    hdr->len = htons((uint16_t)(rtcp_len / 4 - 1));
+    hdr->ssrc = htonl(ssrc_value);
+
+    // And a compound packet protected while the key is still usable
+    TEST_ASSERT(srtp_protect_rtcp(sender, rtcp, rtcp_len, srtcp, &srtcp_len,
+                                  0) == srtp_err_status_ok);
+
+    // When the sender's key has one packet left
+    stream = srtp_get_stream(sender, htonl(ssrc_value));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+
+    // Then protecting SRTCP expires the key and keeps it expired
+    len = sizeof(out);
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, rtcp_len, out, &len, 0) ==
+               srtp_err_status_key_expired);
+    len = sizeof(out);
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, rtcp_len, out, &len, 0) ==
+               srtp_err_status_key_expired);
+
+    // And the receiver stops accepting SRTCP once its key expires
+    stream = srtp_get_stream(receiver, htonl(ssrc_value));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+    len = sizeof(out);
+    TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, out, &len) ==
+               srtp_err_status_key_expired);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+    srtp_policy_destroy(policy);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
 void srtp_policy_validate_rejects_oversized_auth_tag(void)
 {
     srtp_policy_t policy;
@@ -434,6 +507,59 @@ void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void)
     TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, rtcp,
                                    &rtcp_len) == srtp_err_status_ok);
     TEST_CHECK(rtcp_len == 28);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+void srtp_rtcp_aead_key_hard_limit_expires(void)
+{
+    // Preconditions
+    const uint32_t ssrc = 0xcafebabe;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    srtp_stream_ctx_t *stream;
+    uint8_t rtcp[64] = { 0 };
+    uint8_t srtcp[64] = { 0 };
+    uint8_t out[64];
+    size_t srtcp_len = sizeof(srtcp);
+    size_t len;
+    uint32_t value;
+
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    create_rtcp_aead_session(&sender, ssrc);
+    create_rtcp_aead_session(&receiver, ssrc);
+
+    // Given a sender report protected while the key is still usable
+    rtcp[0] = 0x80;
+    rtcp[1] = 200;
+    rtcp[3] = 6;
+    value = htonl(ssrc);
+    memcpy(rtcp + 4, &value, sizeof(value));
+    TEST_ASSERT(srtp_protect_rtcp(sender, rtcp, 28, srtcp, &srtcp_len, 0) ==
+                srtp_err_status_ok);
+
+    // When the sender's key has one packet left
+    stream = srtp_get_stream(sender, htonl(ssrc));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+
+    // Then protecting SRTCP expires the key and keeps it expired
+    len = sizeof(out);
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, 28, out, &len, 0) ==
+               srtp_err_status_key_expired);
+    len = sizeof(out);
+    TEST_CHECK(srtp_protect_rtcp(sender, rtcp, 28, out, &len, 0) ==
+               srtp_err_status_key_expired);
+
+    // And the receiver stops accepting SRTCP once its key expires
+    stream = srtp_get_stream(receiver, htonl(ssrc));
+    TEST_ASSERT(stream != NULL);
+    stream->session_keys[0].limit->num_left = 1;
+    len = sizeof(out);
+    TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, out, &len) ==
+               srtp_err_status_key_expired);
 
     TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
     TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
