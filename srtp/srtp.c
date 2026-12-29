@@ -4080,6 +4080,7 @@ static srtp_err_status_t srtp_calc_aead_iv_srtcp(
  * AES-GCM mode with 128 or 256 bit keys.
  */
 static srtp_err_status_t srtp_protect_rtcp_aead(
+    srtp_ctx_t *ctx,
     srtp_stream_ctx_t *stream,
     const uint8_t *rtcp,
     size_t rtcp_len,
@@ -4096,6 +4097,26 @@ static srtp_err_status_t srtp_protect_rtcp_aead(
     size_t tag_len;
     uint32_t seq_num;
     v128_t iv;
+
+    /*
+     * update the key usage limit, and check it to make sure that we
+     * didn't just hit either the soft limit or the hard limit, and call
+     * the event handler if we hit either.
+     */
+    switch (srtp_key_limit_update(session_keys->limit)) {
+    case srtp_key_event_normal:
+        break;
+    case srtp_key_event_soft_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
+        break;
+    case srtp_key_event_hard_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
+        return srtp_err_status_key_expired;
+    default:
+        break;
+    }
 
     /* get tag length from stream context */
     tag_len = srtp_auth_get_tag_length(session_keys->rtcp_auth);
@@ -4385,6 +4406,26 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
         }
     }
 
+    /*
+     * update the key usage limit, and check it to make sure that we
+     * didn't just hit either the soft limit or the hard limit, and call
+     * the event handler if we hit either.
+     */
+    switch (srtp_key_limit_update(session_keys->limit)) {
+    case srtp_key_event_normal:
+        break;
+    case srtp_key_event_soft_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
+        break;
+    case srtp_key_event_hard_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
+        return srtp_err_status_key_expired;
+    default:
+        break;
+    }
+
     *rtcp_len = srtcp_len;
 
     /* decrease the packet length by the length of the auth tag and seq_num*/
@@ -4528,8 +4569,28 @@ srtp_err_status_t srtp_protect_rtcp(srtp_t ctx,
      */
     if (session_keys->rtp_cipher->algorithm == SRTP_AES_GCM_128 ||
         session_keys->rtp_cipher->algorithm == SRTP_AES_GCM_256) {
-        return srtp_protect_rtcp_aead(stream, rtcp, rtcp_len, srtcp, srtcp_len,
-                                      session_keys);
+        return srtp_protect_rtcp_aead(ctx, stream, rtcp, rtcp_len, srtcp,
+                                      srtcp_len, session_keys);
+    }
+
+    /*
+     * update the key usage limit, and check it to make sure that we
+     * didn't just hit either the soft limit or the hard limit, and call
+     * the event handler if we hit either.
+     */
+    switch (srtp_key_limit_update(session_keys->limit)) {
+    case srtp_key_event_normal:
+        break;
+    case srtp_key_event_soft_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
+        break;
+    case srtp_key_event_hard_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
+        return srtp_err_status_key_expired;
+    default:
+        break;
     }
 
     /* get tag length from stream context */
@@ -4899,6 +4960,26 @@ srtp_err_status_t srtp_unprotect_rtcp(srtp_t ctx,
                 srtp_octet_string_hex_string(auth_tag, tag_len));
     if (!srtp_octet_string_equal(tmp_tag, auth_tag, tag_len)) {
         return srtp_err_status_auth_fail;
+    }
+
+    /*
+     * update the key usage limit, and check it to make sure that we
+     * didn't just hit either the soft limit or the hard limit, and call
+     * the event handler if we hit either.
+     */
+    switch (srtp_key_limit_update(session_keys->limit)) {
+    case srtp_key_event_normal:
+        break;
+    case srtp_key_event_soft_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
+        break;
+    case srtp_key_event_hard_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
+        return srtp_err_status_key_expired;
+    default:
+        break;
     }
 
     /* check output length */
