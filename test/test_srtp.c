@@ -71,6 +71,7 @@ void srtp_calc_aead_iv_srtcp_distinct_iv_per_sequence_number(void);
 void srtp_protect_key_hard_limit_stays_expired(void);
 void srtp_key_limit_event_reports_selected_mki(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
+void srtp_init_is_repeatable(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
 #endif
@@ -99,6 +100,7 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
                 srtp_key_limit_event_reports_selected_mki },
               { "srtp_policy_validate_rejects_oversized_auth_tag()",
                 srtp_policy_validate_rejects_oversized_auth_tag },
+              { "srtp_init_is_repeatable()", srtp_init_is_repeatable },
 #ifdef HAVE_GCM
               { "srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over()",
                 srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over },
@@ -370,6 +372,36 @@ void srtp_policy_validate_rejects_oversized_auth_tag(void)
     TEST_CHECK(srtp_policy_validate(policy) == srtp_err_status_bad_param);
 
     srtp_policy_destroy(policy);
+}
+
+void srtp_init_is_repeatable(void)
+{
+    static const uint8_t key[30] = { 0 };
+    srtp_policy_t policy;
+    srtp_t session = NULL;
+
+    // srtp_crypto_kernel_init() accepts being called on an already
+    // initialized kernel, so srtp_init() has to as well
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+
+    // and the library is still usable afterwards
+    TEST_CHECK(srtp_policy_create(&policy) == srtp_err_status_ok);
+    TEST_CHECK(
+        srtp_policy_set_profile(policy, srtp_profile_aes128_cm_sha1_80) ==
+        srtp_err_status_ok);
+    TEST_CHECK(
+        srtp_policy_set_ssrc(policy, (srtp_ssrc_t){ ssrc_any_inbound, 0 }) ==
+        srtp_err_status_ok);
+    TEST_CHECK(srtp_policy_add_key(policy, key, 16, key + 16, 14, NULL, 0) ==
+               srtp_err_status_ok);
+    TEST_CHECK(srtp_create(&session, policy) == srtp_err_status_ok);
+    srtp_policy_destroy(policy);
+    TEST_CHECK(srtp_dealloc(session) == srtp_err_status_ok);
+
+    // a single shutdown releases the kernel the first call set up
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
 }
 
 #ifdef HAVE_GCM

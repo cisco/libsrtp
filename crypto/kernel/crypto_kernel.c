@@ -549,6 +549,10 @@ srtp_err_status_t srtp_crypto_kernel_load_debug_module(
     /* walk down list, checking if this type is in the list already  */
     kdm = crypto_kernel.debug_module_list;
     while (kdm != NULL) {
+        if (kdm->mod == new_dm) {
+            /* this module is already loaded, so there is nothing to do */
+            return srtp_err_status_ok;
+        }
         if (strncmp(new_dm->name, kdm->mod->name, 64) == 0) {
             return srtp_err_status_bad_param;
         }

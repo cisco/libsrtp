@@ -3499,6 +3499,8 @@ srtp_err_status_t srtp_init(void)
     /* load srtp debug module into the kernel */
     status = srtp_crypto_kernel_load_debug_module(&mod_srtp);
     if (status) {
+        /* the kernel is up at this point, so leave nothing behind */
+        srtp_crypto_kernel_shutdown();
         return status;
     }
 
