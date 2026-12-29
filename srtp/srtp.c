@@ -4344,26 +4344,6 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
     }
 
     /*
-     * update the key usage limit, and check it to make sure that we
-     * didn't just hit either the soft limit or the hard limit, and call
-     * the event handler if we hit either.
-     */
-    switch (srtp_key_limit_update(session_keys->limit)) {
-    case srtp_key_event_normal:
-        break;
-    case srtp_key_event_soft_limit:
-        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
-                          session_keys);
-        break;
-    case srtp_key_event_hard_limit:
-        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
-                          session_keys);
-        return srtp_err_status_key_expired;
-    default:
-        break;
-    }
-
-    /*
      * Set the AAD for GCM mode
      */
     if (*trailer_p & SRTCP_E_BYTE_BIT) {
@@ -4424,6 +4404,26 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
             memcpy(rtcp + enc_start, srtcp + enc_start,
                    enc_octet_len - tag_len);
         }
+    }
+
+    /*
+     * update the key usage limit, and check it to make sure that we
+     * didn't just hit either the soft limit or the hard limit, and call
+     * the event handler if we hit either.
+     */
+    switch (srtp_key_limit_update(session_keys->limit)) {
+    case srtp_key_event_normal:
+        break;
+    case srtp_key_event_soft_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_soft_limit,
+                          session_keys);
+        break;
+    case srtp_key_event_hard_limit:
+        srtp_handle_event(ctx, stream, stream->ssrc, event_key_hard_limit,
+                          session_keys);
+        return srtp_err_status_key_expired;
+    default:
+        break;
     }
 
     *rtcp_len = srtcp_len;

@@ -359,10 +359,12 @@ static void rtcp_key_hard_limit_case(srtp_profile_t profile)
     srtp_stream_ctx_t *stream;
     uint8_t rtcp[64] = { 0 };
     uint8_t srtcp[64] = { 0 };
+    uint8_t tampered[64] = { 0 };
     uint8_t out[64] = { 0 };
     size_t srtcp_len = sizeof(srtcp);
     size_t out_len;
     uint32_t value;
+    srtp_xtd_seq_num_t num_left;
 
     TEST_ASSERT(srtp_policy_create(&policy) == srtp_err_status_ok);
     TEST_ASSERT(srtp_policy_set_profile(policy, profile) == srtp_err_status_ok);
@@ -384,9 +386,22 @@ static void rtcp_key_hard_limit_case(srtp_profile_t profile)
     TEST_ASSERT(srtp_protect_rtcp(sender, rtcp, 28, srtcp, &srtcp_len, 0) ==
                 srtp_err_status_ok);
 
-    /* with one packet left on the receiver's key, that report is refused */
     stream = srtp_get_stream(receiver, htonl(ssrc));
     TEST_ASSERT(stream != NULL);
+
+    /*
+     * a forged packet has to be rejected without spending any of the budget,
+     * otherwise an attacker could exhaust the key limit on its own
+     */
+    memcpy(tampered, srtcp, srtcp_len);
+    tampered[octets_in_rtcp_header] ^= 0xff;
+    num_left = stream->session_keys[0].limit->num_left;
+    out_len = sizeof(out);
+    TEST_CHECK(srtp_unprotect_rtcp(receiver, tampered, srtcp_len, out,
+                                   &out_len) == srtp_err_status_auth_fail);
+    TEST_CHECK(stream->session_keys[0].limit->num_left == num_left);
+
+    /* with one packet left on the receiver's key, a good report is refused */
     stream->session_keys[0].limit->num_left = 1;
 
     out_len = sizeof(out);
