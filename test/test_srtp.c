@@ -73,6 +73,9 @@ void srtp_key_limit_event_reports_selected_mki(void);
 void srtp_policy_validate_rejects_oversized_auth_tag(void);
 #ifdef HAVE_GCM
 void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void);
+void srtp_unprotect_aead_auth_fail_clears_payload(void);
+void srtp_unprotect_aead_cryptex_auth_fail_clears_payload(void);
+void srtp_unprotect_rtcp_aead_auth_fail_clears_payload(void);
 #endif
 #ifdef MBEDTLS
 void srtp_hmac_mbedtls_reinit_does_not_leak_key(void);
@@ -102,6 +105,12 @@ TEST_LIST = { { "srtp_calc_aead_iv_srtcp_all_zero_input_yield_zero_output()",
 #ifdef HAVE_GCM
               { "srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over()",
                 srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over },
+              { "srtp_unprotect_aead_auth_fail_clears_payload()",
+                srtp_unprotect_aead_auth_fail_clears_payload },
+              { "srtp_unprotect_aead_cryptex_auth_fail_clears_payload()",
+                srtp_unprotect_aead_cryptex_auth_fail_clears_payload },
+              { "srtp_unprotect_rtcp_aead_auth_fail_clears_payload()",
+                srtp_unprotect_rtcp_aead_auth_fail_clears_payload },
 #endif
 #ifdef MBEDTLS
               { "srtp_hmac_mbedtls_reinit_does_not_leak_key()",
@@ -373,7 +382,7 @@ void srtp_policy_validate_rejects_oversized_auth_tag(void)
 }
 
 #ifdef HAVE_GCM
-static void create_rtcp_aead_session(srtp_t *session, uint32_t ssrc)
+static void create_aead_session(srtp_t *session, uint32_t ssrc, bool cryptex)
 {
     static const uint8_t key[SRTP_AES_128_KEY_LEN] = { 0 };
     static const uint8_t salt[SRTP_AEAD_SALT_LEN] = { 0 };
@@ -387,6 +396,7 @@ static void create_rtcp_aead_session(srtp_t *session, uint32_t ssrc)
         srtp_err_status_ok);
     TEST_CHECK(srtp_policy_add_key(policy, key, sizeof(key), salt, sizeof(salt),
                                    NULL, 0) == srtp_err_status_ok);
+    TEST_CHECK(srtp_policy_set_cryptex(policy, cryptex) == srtp_err_status_ok);
     TEST_CHECK(srtp_create(session, policy) == srtp_err_status_ok);
     srtp_policy_destroy(policy);
 }
@@ -407,8 +417,8 @@ void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void)
     uint32_t value;
 
     TEST_CHECK(srtp_init() == srtp_err_status_ok);
-    create_rtcp_aead_session(&sender, ssrc);
-    create_rtcp_aead_session(&receiver, ssrc);
+    create_aead_session(&sender, ssrc, false);
+    create_aead_session(&receiver, ssrc, false);
 
     // A sender report protected by the sender
     rtcp[0] = 0x80;
@@ -434,6 +444,168 @@ void srtp_unprotect_rtcp_aead_rejected_aad_is_not_carried_over(void)
     TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, rtcp,
                                    &rtcp_len) == srtp_err_status_ok);
     TEST_CHECK(rtcp_len == 28);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+static bool all_zero(const uint8_t *data, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The first clear_len octets of the packet are sent unencrypted
+static void check_rtp_aead_auth_fail_clears_payload(srtp_t sender,
+                                                    srtp_t receiver,
+                                                    const uint8_t *rtp,
+                                                    size_t rtp_len,
+                                                    size_t clear_len,
+                                                    bool inplace)
+{
+    uint8_t srtp[128] = { 0 };
+    size_t srtp_len = sizeof(srtp);
+    uint8_t forged[128];
+    uint8_t buf[128];
+    uint8_t *out = inplace ? forged : buf;
+    size_t out_len = sizeof(buf);
+
+    // AEAD with cryptex and CSRCs only supports in-place io
+    memcpy(srtp, rtp, rtp_len);
+    TEST_CHECK(srtp_protect(sender, srtp, rtp_len, srtp, &srtp_len, 0) ==
+               srtp_err_status_ok);
+    memcpy(forged, srtp, sizeof(forged));
+    memset(buf, 0xff, sizeof(buf));
+
+    // When the tag does not verify
+    forged[srtp_len - 1] ^= 1;
+    TEST_CHECK(srtp_unprotect(receiver, forged, srtp_len, out, &out_len) ==
+               srtp_err_status_auth_fail);
+
+    // Then none of the decrypted octets are left in the output
+    TEST_CHECK(all_zero(out + clear_len, rtp_len - clear_len));
+
+    // And the genuine packet is still accepted
+    out_len = sizeof(srtp);
+    TEST_CHECK(srtp_unprotect(receiver, srtp, srtp_len, srtp, &out_len) ==
+               srtp_err_status_ok);
+    TEST_CHECK(out_len == rtp_len);
+    TEST_CHECK(memcmp(srtp, rtp, rtp_len) == 0);
+}
+
+void srtp_unprotect_aead_auth_fail_clears_payload(void)
+{
+    // Preconditions
+    const uint32_t ssrc = 0xcafebabe;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    uint8_t rtp[12 + 40] = { 0 };
+    srtp_hdr_t *hdr = (srtp_hdr_t *)rtp;
+
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    create_aead_session(&sender, ssrc, false);
+    create_aead_session(&receiver, ssrc, false);
+
+    hdr->version = 2;
+    hdr->ssrc = htonl(ssrc);
+    memset(rtp + octets_in_rtp_header, 0xab, 40);
+
+    hdr->seq = htons(1);
+    check_rtp_aead_auth_fail_clears_payload(sender, receiver, rtp, sizeof(rtp),
+                                            octets_in_rtp_header, true);
+    hdr->seq = htons(2);
+    check_rtp_aead_auth_fail_clears_payload(sender, receiver, rtp, sizeof(rtp),
+                                            octets_in_rtp_header, false);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+void srtp_unprotect_aead_cryptex_auth_fail_clears_payload(void)
+{
+    // Preconditions
+    const uint32_t ssrc = 0xcafebabe;
+    const size_t clear_len = octets_in_rtp_header + octets_in_rtp_xtn_hdr;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    // One CSRC, a one-word header extension and the payload, all encrypted.
+    // In place, the extension header is moved in front of the CSRC.
+    uint8_t rtp[12 + 4 + 4 + 4 + 40];
+    srtp_hdr_t *hdr = (srtp_hdr_t *)rtp;
+    const uint8_t xtn_hdr[4] = { 0xbe, 0xde, 0x00, 0x01 };
+
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    create_aead_session(&sender, ssrc, true);
+    create_aead_session(&receiver, ssrc, true);
+
+    memset(rtp, 0xab, sizeof(rtp));
+    memset(rtp, 0, octets_in_rtp_header);
+    hdr->version = 2;
+    hdr->x = 1;
+    hdr->cc = 1;
+    hdr->seq = htons(1);
+    hdr->ssrc = htonl(ssrc);
+    memcpy(rtp + octets_in_rtp_header + 4, xtn_hdr, sizeof(xtn_hdr));
+
+    check_rtp_aead_auth_fail_clears_payload(sender, receiver, rtp, sizeof(rtp),
+                                            clear_len, true);
+
+    TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
+    TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);
+    TEST_CHECK(srtp_shutdown() == srtp_err_status_ok);
+}
+
+void srtp_unprotect_rtcp_aead_auth_fail_clears_payload(void)
+{
+    // Preconditions
+    const uint32_t ssrc = 0xcafebabe;
+    srtp_t sender = NULL;
+    srtp_t receiver = NULL;
+    uint8_t rtcp[28] = { 0x80, 200, 0, 6 };
+    const size_t payload_len = sizeof(rtcp) - octets_in_rtcp_header;
+    const uint32_t value = htonl(ssrc);
+
+    TEST_CHECK(srtp_init() == srtp_err_status_ok);
+    create_aead_session(&sender, ssrc, false);
+    create_aead_session(&receiver, ssrc, false);
+
+    memcpy(rtcp + 4, &value, sizeof(value));
+    memset(rtcp + octets_in_rtcp_header, 0xab, payload_len);
+
+    for (int inplace = 0; inplace < 2; inplace++) {
+        uint8_t srtcp[64] = { 0 };
+        size_t srtcp_len = sizeof(srtcp);
+        uint8_t forged[64];
+        uint8_t buf[64];
+        uint8_t *out = inplace ? forged : buf;
+        size_t out_len = sizeof(buf);
+
+        TEST_CHECK(srtp_protect_rtcp(sender, rtcp, sizeof(rtcp), srtcp,
+                                     &srtcp_len, 0) == srtp_err_status_ok);
+        memcpy(forged, srtcp, sizeof(forged));
+        memset(buf, 0xff, sizeof(buf));
+
+        // When the tag, which is followed by the trailer, does not verify
+        forged[srtcp_len - sizeof(srtcp_trailer_t) - 1] ^= 1;
+        TEST_CHECK(srtp_unprotect_rtcp(receiver, forged, srtcp_len, out,
+                                       &out_len) == srtp_err_status_auth_fail);
+
+        // Then none of the decrypted octets are left in the output
+        TEST_CHECK(all_zero(out + octets_in_rtcp_header, payload_len));
+
+        // And the genuine packet is still accepted
+        out_len = sizeof(srtcp);
+        TEST_CHECK(srtp_unprotect_rtcp(receiver, srtcp, srtcp_len, srtcp,
+                                       &out_len) == srtp_err_status_ok);
+        TEST_CHECK(out_len == sizeof(rtcp));
+        TEST_CHECK(memcmp(srtcp, rtcp, sizeof(rtcp)) == 0);
+    }
 
     TEST_CHECK(srtp_dealloc(sender) == srtp_err_status_ok);
     TEST_CHECK(srtp_dealloc(receiver) == srtp_err_status_ok);

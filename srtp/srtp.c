@@ -2626,10 +2626,12 @@ static srtp_err_status_t srtp_unprotect_aead(srtp_ctx_t *ctx,
     size_t outlen = *rtp_len - enc_start;
     status = srtp_cipher_decrypt(session_keys->rtp_cipher, srtp + enc_start,
                                  enc_octet_len, rtp + enc_start, &outlen);
-    enc_octet_len = outlen;
     if (status) {
+        /* the cipher may have written plaintext before checking the tag */
+        octet_string_set_to_zero(rtp + enc_start, enc_octet_len - tag_len);
         return status;
     }
+    enc_octet_len = outlen;
 
     if (hdr->x == 1 && session_keys->rtp_xtn_hdr_cipher && !cryptex_inuse) {
         /*
@@ -4365,6 +4367,8 @@ static srtp_err_status_t srtp_unprotect_rtcp_aead(
             srtp_cipher_decrypt(session_keys->rtcp_cipher, srtcp + enc_start,
                                 enc_octet_len, rtcp + enc_start, &out_len);
         if (status) {
+            /* the cipher may have written plaintext before checking the tag */
+            octet_string_set_to_zero(rtcp + enc_start, enc_octet_len - tag_len);
             return status;
         }
     } else {
